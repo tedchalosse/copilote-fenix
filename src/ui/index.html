@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' http://127.0.0.1:* blob: data:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:">
+<title>Copilote Fenix</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="flag" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="name">COPILOTE</span>
+    <span class="sub">Fenix A320 · version test</span>
+  </div>
+  <div class="chips">
+    <span class="chip" id="chipSim"><b class="dot"></b><span>MSFS 2024</span></span>
+    <span class="chip" id="chipFenix"><b class="dot"></b><span>Interface Fenix</span></span>
+    <span class="chip" id="chipAc"><b class="dot"></b><span>Avion</span></span>
+    <span class="chip" id="chipAtc"><b class="dot"></b><span>ATC</span></span>
+  </div>
+  <button type="button" class="btn ghost" id="demoBtn">Vol de démonstration</button>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button type="button" role="tab" class="tab active" data-tab="vol">En vol</button>
+  <button type="button" role="tab" class="tab" data-tab="checklists">Checklists</button>
+  <button type="button" role="tab" class="tab" data-tab="reglages">Réglages</button>
+</nav>
+
+<main>
+  <!-- EN VOL -->
+  <section class="page active" id="page-vol">
+    <div class="card phasebar">
+      <div class="phasehead">
+        <span class="label">PHASE DE VOL</span>
+        <span class="flightdata" id="flightData">—</span>
+      </div>
+      <div class="phases" id="phases"></div>
+    </div>
+
+    <div class="cols">
+      <div class="col main">
+        <div class="card pending hidden" id="pending">
+          <div class="ring" id="pendingRing"><span id="pendingSec">10</span></div>
+          <div class="ptext">
+            <div class="plabel" id="pendingLabel">EN ATTENTE DE TA RÉPONSE</div>
+            <div class="pq" id="pendingEn"></div>
+            <div class="pfr" id="pendingFr"></div>
+          </div>
+          <div class="pbtns">
+            <button type="button" class="btn primary" id="yesBtn">Oui</button>
+            <button type="button" class="btn" id="noBtn">Non</button>
+          </div>
+        </div>
+
+        <div class="card feedcard">
+          <div class="cardhead">
+            <span class="label">LE COPILOTE</span>
+            <span class="heard" id="heard"></span>
+          </div>
+          <div class="feed" id="feed" aria-live="polite"></div>
+        </div>
+
+        <div class="card mcducard">
+          <div class="cardhead">
+            <span class="label">LECTURE MCDU · CÔTÉ DROIT</span>
+            <span class="tag" id="mcduTag">En attente</span>
+          </div>
+          <div class="mcduwrap">
+            <pre class="mcdu" id="mcduScreen">—</pre>
+            <div class="mcduinfo">
+              <div class="row"><span>Top of descent</span><strong id="tdInfo">—</strong></div>
+              <div class="row"><span>Prochain palier (S/C)</span><strong id="scInfo">—</strong></div>
+              <div class="row"><span>Point de décélération</span><strong id="decelInfo">—</strong></div>
+              <div class="row"><span>Phase d'approche</span><strong id="apprInfo">Non activée</strong></div>
+              <p class="hint">Le copilote utilise le MCDU de droite : il le met sur F-PLN et le fait défiler pour lire les points calculés par l'avion.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="col side">
+        <div class="card">
+          <div class="cardhead"><span class="label">ÉTAT DE L'AVION</span></div>
+          <div class="tiles" id="tiles"></div>
+        </div>
+
+        <div class="card">
+          <div class="cardhead">
+            <span class="label">ORDRES</span>
+            <button type="button" class="mic" id="micBtn" aria-label="Parler au copilote">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+              <span id="micText">Voix désactivée</span>
+            </button>
+          </div>
+          <div class="cmdgroup">
+            <div class="cmdtitle">Train</div>
+            <div class="cmds two"><button type="button" data-cmd="gear up">Gear up</button><button type="button" data-cmd="gear down">Gear down</button></div>
+            <div class="cmdtitle">Volets</div>
+            <div class="cmds five"><button type="button" data-cmd="flaps 0">0</button><button type="button" data-cmd="flaps 1">1</button><button type="button" data-cmd="flaps 2">2</button><button type="button" data-cmd="flaps 3">3</button><button type="button" data-cmd="flaps full">FULL</button></div>
+            <div class="cmdtitle">Spoilers · phares · consignes</div>
+            <div class="cmds two">
+              <button type="button" data-cmd="spoilers arm">Spoilers arm</button><button type="button" data-cmd="spoilers disarm">Spoilers disarm</button>
+              <button type="button" data-cmd="landing lights on">Landing lights on</button><button type="button" data-cmd="landing lights off">Landing lights off</button>
+              <button type="button" data-cmd="seatbelts on">Seat belts on</button><button type="button" data-cmd="seatbelts off">Seat belts off</button>
+            </div>
+            <div class="cmdtitle">Altimètres · APU · autobrake</div>
+            <div class="cmds two">
+              <button type="button" data-cmd="set standard">Set standard</button><button type="button" data-cmd="set qnh">Set QNH</button>
+              <button type="button" data-cmd="apu start">APU start</button><button type="button" data-cmd="apu off">APU off</button>
+            </div>
+            <div class="cmds three"><button type="button" data-cmd="autobrake low">Autobrake LO</button><button type="button" data-cmd="autobrake medium">MED</button><button type="button" data-cmd="autobrake max">MAX</button></div>
+            <div class="cmdtitle">Procédures</div>
+            <div class="cmds two">
+              <button type="button" data-cmd="after start flow">After start flow</button><button type="button" data-cmd="line up flow">Line up flow</button>
+              <button type="button" data-cmd="after landing flow">After landing flow</button><button type="button" data-cmd="shutdown flow">Shutdown flow</button>
+            </div>
+            <div class="cmds one"><button type="button" data-cmd="activate approach phase" class="accent">Activate approach phase</button></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="cardhead"><span class="label">MODE ATC</span></div>
+          <div class="radios" id="atcRadios">
+            <label><input type="radio" name="atc" value="auto"> Automatique <small id="atcAutoNote"></small></label>
+            <label><input type="radio" name="atc" value="beyond"> Beyond ATC</label>
+            <label><input type="radio" name="atc" value="autonome"> Autonome</label>
+            <label><input type="radio" name="atc" value="autre"> Autre ATC</label>
+          </div>
+          <p class="hint">Avec un ATC, le copilote ne monte jamais vers un palier sans ton feu vert.</p>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- CHECKLISTS -->
+  <section class="page" id="page-checklists">
+    <div class="cols">
+      <div class="col side narrow">
+        <div class="card">
+          <div class="cardhead"><span class="label">CHOISIR UNE CHECKLIST</span></div>
+          <div class="cllist" id="clList"></div>
+          <p class="hint">À la voix : « Landing checklist », puis « Checked » à chaque ligne.</p>
+        </div>
+      </div>
+      <div class="col main">
+        <div class="card">
+          <div class="cardhead"><span class="label" id="clTitle">AUCUNE CHECKLIST EN COURS</span>
+            <div class="clbtns"><button type="button" class="btn primary" id="clChecked" disabled>Checked</button><button type="button" class="btn" id="clStop" disabled>Arrêter</button></div>
+          </div>
+          <ol class="clitems" id="clItems"></ol>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- RÉGLAGES -->
+  <section class="page" id="page-reglages">
+    <div class="cols three">
+      <div class="card">
+        <div class="cardhead"><span class="label">SI JE NE RÉPONDS PAS</span></div>
+        <label class="field"><span>Délai d'attente <b id="timeoutVal">10 s</b></span><input type="range" min="3" max="30" id="sTimeout"></label>
+        <div class="checks" id="autoChecks"></div>
+        <label class="field check"><input type="checkbox" id="sWatchMcdu"> Surveiller le MCDU (TOD, paliers, phase d'approche)</label>
+        <label class="field check"><input type="checkbox" id="sApu"> Démarrer l'APU après l'atterrissage</label>
+      </div>
+      <div class="card">
+        <div class="cardhead"><span class="label">VOL</span></div>
+        <div class="grid2">
+          <label class="field"><span>Altitude de transition (ft)</span><input type="number" id="sTA" step="500"></label>
+          <label class="field"><span>Niveau de transition (ft)</span><input type="number" id="sTL" step="500"></label>
+          <label class="field"><span>Volets au décollage</span><select id="sToFlaps"><option>1</option><option>2</option><option>3</option></select></label>
+          <label class="field"><span>Volets à l'atterrissage</span><select id="sLdgFlaps"><option>3</option><option>FULL</option></select></label>
+          <label class="field"><span>Autobrake atterrissage</span><select id="sAb"><option value="OFF">Aucun</option><option>LO</option><option>MED</option></select></label>
+          <label class="field"><span>Phase d'approche à (NM du DECEL)</span><input type="number" id="sApprNm" min="3" max="40"></label>
+          <label class="field"><span>Vitesse F (rentrée volets 1)</span><input type="number" id="sF" min="120" max="230"></label>
+          <label class="field"><span>Vitesse S (rentrée volets 0)</span><input type="number" id="sS" min="150" max="260"></label>
+        </div>
+      </div>
+      <div class="card">
+        <div class="cardhead"><span class="label">VOIX ET SONS</span></div>
+        <label class="field check"><input type="checkbox" id="sSounds"> Sons des annonces</label>
+        <label class="field check"><input type="checkbox" id="sVoice"> Donner les ordres à la voix (en anglais)</label>
+        <label class="field"><span>Écoute</span><select id="sVoiceMode"><option value="key">Quand j'appuie sur la touche (5 s)</option><option value="continuous">En continu</option></select></label>
+        <label class="field"><span>Touche pour parler</span><input type="text" id="sShortcut" placeholder="Ctrl+Alt+C"></label>
+        <div class="voicebox">
+          <div id="voiceState">Modèle vocal : vérification…</div>
+          <div class="progress hidden" id="voiceProg"><i></i></div>
+          <div class="row-btns"><button type="button" class="btn" id="voiceDl">Télécharger le modèle (40 Mo)</button><button type="button" class="btn ghost-dark" id="voiceChoose">Choisir un fichier</button></div>
+        </div>
+        <div class="cardhead mt"><span class="label">TEST</span></div>
+        <p class="hint">Si quelque chose ne marche pas, ouvre le journal et envoie-le-moi : tout y est noté (gestes, ordres, erreurs).</p>
+        <button type="button" class="btn" id="logBtn">Ouvrir le journal</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="../../node_modules/vosk-browser/dist/vosk.js"></script>
+<script src="sounds.js"></script>
+<script src="voice.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

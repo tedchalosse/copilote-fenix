@@ -1,0 +1,276 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, shell, globalShortcut, session, dialog } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const http = require('http');
+const https = require('https');
+const { exec } = require('child_process');
+
+const { Sim } = require('./src/core/sim');
+const { FenixApi } = require('./src/core/fenix-api');
+const { Aircraft } = require('./src/core/aircraft');
+const { Copilot, CHECKLISTS } = require('./src/core/copilot');
+const { DemoFlight } = require('./src/core/demo');
+const profile = require('./src/profiles/fenix-a320.json');
+
+const MODEL_URL = 'https://ccoreilly.github.io/vosk-browser/models/vosk-model-small-en-us-0.15.tar.gz';
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  process.exit(0);
+}
+
+let win = null;
+const userDir = () => app.getPath('userData');
+const settingsFile = () => path.join(userDir(), 'settings.json');
+const modelFile = () => path.join(userDir(), 'voice', 'vosk-model-small-en-us-0.15.tar.gz');
+let logStream = null;
+let logPath = '';
+
+function log(msg) {
+  const line = `${new Date().toISOString()} ${msg}\n`;
+  try { if (logStream) logStream.write(line); } catch {}
+  if (!app.isPackaged) process.stdout.write(line);
+}
+
+function openLog() {
+  const dir = path.join(userDir(), 'journaux');
+  fs.mkdirSync(dir, { recursive: true });
+  logPath = path.join(dir, `copilote-${new Date().toISOString().slice(0, 10)}.log`);
+  logStream = fs.createWriteStream(logPath, { flags: 'a' });
+  log(`--- Copilote Fenix ${app.getVersion()} démarré ---`);
+}
+
+function loadSettings() {
+  try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch { return {}; }
+}
+function saveSettings(s) {
+  try { fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2)); } catch (e) { log('Réglages non enregistrés : ' + e.message); }
+}
+
+function send(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+// ---------- moteur ----------
+const sim = new Sim(log);
+const fenix = new FenixApi(log);
+const aircraft = new Aircraft({ profile, fenix, sim, log });
+let copilot = null;
+let demo = null;
+let status = { sim: false, fenix: false, aircraft: null, recognized: false, demo: false };
+
+function setStatus(patch) {
+  status = { ...status, ...patch };
+  send('status', status);
+}
+
+function recognized(title) {
+  const t = String(title || '').toLowerCase();
+  return profile.match.some((m) => t.includes(m));
+}
+
+function wireCopilot() {
+  copilot = new Copilot({ aircraft, profile, settings: loadSettings(), log });
+  for (const ev of ['bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'settings', 'atc']) {
+    copilot.on(ev, (p) => send(ev, p));
+  }
+  copilot.on('settings', (s) => { saveSettings(s); registerShortcut(); });
+
+  sim.setLvars(profile.watch);
+  sim.on('connection', (v) => {
+    log(`Simulateur ${v ? 'connecté' : 'déconnecté'}`);
+    setStatus({ sim: v });
+  });
+  sim.on('state', (s) => {
+    if (demo) return;
+    const ok = recognized(s.title);
+    if (ok !== status.recognized || s.title !== status.aircraft) setStatus({ recognized: ok, aircraft: s.title });
+    copilot.paused = !ok;
+    copilot.onState(s);
+  });
+  fenix.on('connection', (v) => {
+    log(`Interface Fenix ${v ? 'connectée' : 'déconnectée'}`);
+    setStatus({ fenix: v });
+  });
+  fenix.on('screen', (side, xml) => { if (!demo) copilot.onMcduScreen(side, xml); });
+  sim.start();
+  fenix.start();
+}
+
+function startDemo() {
+  stopDemo();
+  demo = new DemoFlight();
+  aircraft.demo = demo;
+  copilot.phase = null;
+  copilot.flight = {};
+  copilot.paused = false;
+  copilot.timeScale = demo.speed;
+  copilot.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
+  demo.on('state', (s) => copilot.onState(s));
+  demo.on('screen', (side, xml) => copilot.onMcduScreen(side, xml));
+  demo.on('finished', () => { copilot.info('Fin du vol de démonstration.'); setTimeout(stopDemo, 4000); });
+  demo.start();
+  setStatus({ demo: true });
+  copilot.info('Vol de démonstration lancé (accéléré). Les gestes du copilote ne touchent pas ton simulateur.');
+}
+
+function stopDemo() {
+  if (!demo) return;
+  demo.stop();
+  demo.removeAllListeners();
+  demo = null;
+  aircraft.demo = null;
+  copilot.timeScale = 1;
+  copilot.phase = null;
+  copilot.flight = {};
+  setStatus({ demo: false });
+}
+
+// ---------- Beyond ATC ----------
+function detectBeyond() {
+  if (process.platform !== 'win32') return;
+  exec('tasklist /FO CSV /NH', { windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, out) => {
+    if (err) return;
+    copilot.setBeyondDetected(/beyond\s?atc/i.test(out));
+  });
+}
+
+// ---------- voix : modèle hors ligne, servi en local ----------
+let modelServer = null;
+let modelPort = 0;
+function startModelServer() {
+  modelServer = http.createServer((req, res) => {
+    if (req.url !== '/model.tar.gz' || !fs.existsSync(modelFile())) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'Content-Type': 'application/gzip', 'Access-Control-Allow-Origin': '*' });
+    fs.createReadStream(modelFile()).pipe(res);
+  });
+  modelServer.listen(0, '127.0.0.1', () => { modelPort = modelServer.address().port; });
+}
+
+function download(url, dest, onProgress, redirects = 0) {
+  return new Promise((resolve, reject) => {
+    https.get(url, (res) => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects < 5) {
+        res.resume();
+        download(new URL(res.headers.location, url).toString(), dest, onProgress, redirects + 1).then(resolve, reject);
+        return;
+      }
+      if (res.statusCode !== 200) { res.resume(); reject(new Error(`HTTP ${res.statusCode}`)); return; }
+      const total = Number(res.headers['content-length']) || 0;
+      let got = 0;
+      const tmp = dest + '.part';
+      const out = fs.createWriteStream(tmp);
+      res.on('data', (c) => { got += c.length; onProgress(total ? got / total : 0); });
+      res.pipe(out);
+      out.on('finish', () => out.close(() => { fs.renameSync(tmp, dest); resolve(); }));
+      out.on('error', reject);
+    }).on('error', reject);
+  });
+}
+
+function registerShortcut() {
+  globalShortcut.unregisterAll();
+  const v = copilot && copilot.settings.voice;
+  if (!v || !v.enabled || v.mode !== 'key' || !v.shortcut) return;
+  try {
+    const ok = globalShortcut.register(v.shortcut, () => send('voice:ptt', true));
+    if (!ok) log(`Raccourci voix refusé : ${v.shortcut}`);
+  } catch (e) {
+    log(`Raccourci voix invalide : ${v.shortcut}`);
+  }
+}
+
+// ---------- fenêtre ----------
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1300,
+    height: 860,
+    minWidth: 980,
+    minHeight: 680,
+    backgroundColor: '#F3F5F9',
+    title: 'Copilote Fenix',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  win.loadFile(path.join(__dirname, 'src', 'ui', 'index.html'));
+  win.webContents.on('did-finish-load', () => {
+    send('status', status);
+    send('settings', copilot.settings);
+    send('checklists', CHECKLISTS.map((c) => ({ id: c.id, name: c.name, count: c.items.length })));
+    send('atc', { mode: copilot.atc, detected: copilot.beyondDetected });
+  });
+  if (process.env.COPILOTE_SHOT) {
+    // Outil de vérification : lance la démo puis enregistre une capture de la fenêtre.
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(() => startDemo(), 1500);
+      const wait = Number(process.env.COPILOTE_SHOT_WAIT || 40000);
+      setTimeout(async () => {
+        const img = await win.webContents.capturePage();
+        fs.writeFileSync(process.env.COPILOTE_SHOT, img.toPNG());
+        if (process.env.COPILOTE_SHOT_TAB) {
+          await win.webContents.executeJavaScript(`document.querySelector('[data-tab=${process.env.COPILOTE_SHOT_TAB}]').click()`);
+          await new Promise((r) => setTimeout(r, 500));
+          const img2 = await win.webContents.capturePage();
+          fs.writeFileSync(process.env.COPILOTE_SHOT.replace('.png', '-2.png'), img2.toPNG());
+        }
+        app.quit();
+      }, wait);
+    });
+  }
+  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+}
+
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+
+app.whenReady().then(() => {
+  openLog();
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(permission === 'media'));
+  wireCopilot();
+  startModelServer();
+  createWindow();
+  registerShortcut();
+  detectBeyond();
+  setInterval(detectBeyond, 20000);
+
+  ipcMain.handle('cmd', (_e, c) => copilot.cmd(c));
+  ipcMain.handle('answer', (_e, yes) => copilot.answer(!!yes));
+  ipcMain.handle('checklist:start', (_e, id) => copilot.startChecklist(id));
+  ipcMain.handle('checklist:answer', () => copilot.checklistAnswer());
+  ipcMain.handle('checklist:stop', () => copilot.stopChecklist());
+  ipcMain.handle('settings:update', (_e, s) => copilot.updateSettings(s));
+  ipcMain.handle('demo:start', () => startDemo());
+  ipcMain.handle('demo:stop', () => stopDemo());
+  ipcMain.handle('log:open', () => shell.showItemInFolder(logPath));
+  ipcMain.handle('log:line', (_e, m) => log('[écran] ' + String(m).slice(0, 300)));
+  ipcMain.handle('voice:status', () => ({ ready: fs.existsSync(modelFile()), url: `http://127.0.0.1:${modelPort}/model.tar.gz` }));
+  ipcMain.handle('voice:download', async () => {
+    fs.mkdirSync(path.dirname(modelFile()), { recursive: true });
+    let last = 0;
+    await download(MODEL_URL, modelFile(), (p) => {
+      if (p - last > 0.02 || p === 1) { last = p; send('voice:progress', p); }
+    });
+    log('Modèle vocal téléchargé');
+    return true;
+  });
+  ipcMain.handle('voice:choose', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Choisir le modèle vocal (.tar.gz)', filters: [{ name: 'Modèle Vosk', extensions: ['gz', 'tgz'] }], properties: ['openFile'] });
+    if (r.canceled || !r.filePaths[0]) return false;
+    fs.mkdirSync(path.dirname(modelFile()), { recursive: true });
+    fs.copyFileSync(r.filePaths[0], modelFile());
+    return true;
+  });
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  sim.stop();
+  fenix.stop();
+  if (modelServer) modelServer.close();
+});
+
+app.on('window-all-closed', () => app.quit());
