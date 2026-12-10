@@ -12,6 +12,7 @@ const { Aircraft } = require('./src/core/aircraft');
 const { Copilot, CHECKLISTS } = require('./src/core/copilot');
 const { DemoFlight } = require('./src/core/demo');
 const profile = require('./src/profiles/fenix-a320.json');
+const { GSX_VARS } = require('./src/core/gsx');
 
 const MODEL_URL = 'https://ccoreilly.github.io/vosk-browser/models/vosk-model-small-en-us-0.15.tar.gz';
 
@@ -77,7 +78,7 @@ function wireCopilot() {
   }
   copilot.on('settings', (s) => { saveSettings(s); registerShortcut(); });
 
-  sim.setLvars(profile.watch);
+  sim.setLvars([...profile.watch, ...Object.values(GSX_VARS)]);
   sim.on('connection', (v) => {
     log(`Simulateur ${v ? 'connecté' : 'déconnecté'}`);
     setStatus({ sim: v });

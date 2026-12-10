@@ -5,6 +5,7 @@ const { EventEmitter } = require('events');
 const mcdu = require('./mcdu');
 const { CHECKLISTS } = require('./checklists');
 const { wait } = require('./aircraft');
+const gsxLib = require('./gsx');
 
 const PHASES = ['PARKED', 'TAXI_OUT', 'TAKEOFF', 'CLIMB', 'CRUISE', 'DESCENT', 'APPROACH', 'LANDING', 'TAXI_IN'];
 const PHASE_FR = {
@@ -17,7 +18,7 @@ const DEFAULT_SETTINGS = {
   timeoutSec: 10,
   auto: {
     gear: true, flaps: true, lights: true, seatbelts: false, baro: true, spoilers: true,
-    approachPhase: true, stepClimb: true, flows: true,
+    approachPhase: true, stepClimb: true, flows: true, gsx: true,
   },
   transAlt: 5000,
   transLevel: 6000,
@@ -71,6 +72,7 @@ class Copilot extends EventEmitter {
     this.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
     this.paused = false;
     this.timeScale = 1;
+    this.gsx = gsxLib.readGsx(null);
   }
 
   // ---------- réglages / ATC ----------
@@ -211,15 +213,18 @@ class Copilot extends EventEmitter {
     this.prev = this.state;
     this.state = s;
     this.view = this._buildView(s);
+    const prevGsx = this.gsx;
+    this.gsx = gsxLib.readGsx(s.lv);
     if (!this.phase) this._initPhase(s);
     this._updatePhase(s);
     if (!this.paused) this._phaseLogic(s);
+    if (!this.paused) this._gsxLogic(prevGsx, this.gsx, s);
     if (this.pending && this.pending.valid && !this.pending.valid()) this._cancelPending();
     if (!this._lastMcduEmit || Date.now() - this._lastMcduEmit > 1000) {
       this._lastMcduEmit = Date.now();
       this.emit('mcdu', this._mcduPublic());
     }
-    this.emit('view', { view: this.view, phase: this.phase, phaseFr: PHASE_FR[this.phase], state: {
+    this.emit('view', { gsx: this.gsx, view: this.view, phase: this.phase, phaseFr: PHASE_FR[this.phase], state: {
       ias: s.ias, alt: s.alt, agl: s.agl, vs: s.vs, gs: s.gs, onGround: s.onGround, title: s.title,
     } });
   }
@@ -254,7 +259,7 @@ class Copilot extends EventEmitter {
     const n1 = ((s.n1_1 || 0) + (s.n1_2 || 0)) / 2;
     switch (p) {
       case 'PARKED':
-        if (s.onGround && s.enginesRunning > 0 && s.gs > 3) this._setPhase('TAXI_OUT');
+        if (s.onGround && s.enginesRunning > 0 && s.gs > 3 && !this._gsxPushing()) this._setPhase('TAXI_OUT');
         if (!s.onGround) this._setPhase('CLIMB');
         break;
       case 'TAXI_OUT':
@@ -302,9 +307,10 @@ class Copilot extends EventEmitter {
   _onPhaseEnter(p, old) {
     const a = this.settings.auto;
     if (p === 'TAXI_OUT' && old === 'PARKED') {
-      this.flight = {};
+      const taxiFlowDone = !!this.flight.taxiFlowDone;
+      this.flight = { taxiFlowDone };
       this.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
-      if (a.flows) this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (volets, spoilers, autobrake MAX, phare de roulage) ?', { onYes: () => this.flowTaxi() });
+      if (a.flows && !taxiFlowDone) this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (volets, spoilers, autobrake MAX, phare de roulage) ?', { onYes: () => this.flowTaxi() });
     }
     if (p === 'TAKEOFF') {
       this.flight.takeoffT = Date.now();
@@ -316,6 +322,7 @@ class Copilot extends EventEmitter {
     if (p === 'TAXI_IN' && a.flows) {
       this.ask('after-landing-flow', 'After landing flow?', 'Je fais la procédure après atterrissage ?', { onYes: () => this.flowAfterLanding() });
     }
+    if (p === 'PARKED') this.flight.taxiFlowDone = false;
     if (p === 'PARKED' && old === 'TAXI_IN' && a.flows) {
       this.ask('shutdown-flow', 'Shutdown flow?', 'Je fais la procédure d\'arrêt (seat belts, beacon, phares) ?', { onYes: () => this.flowShutdown() });
     }
@@ -583,6 +590,53 @@ class Copilot extends EventEmitter {
     } finally {
       this.busy = false;
       this.flight.apprActivating = false;
+    }
+  }
+
+  // ---------- GSX ----------
+  _gsxPushing() {
+    const d = this.gsx.departure;
+    return d === 4 || d === 5 || d === 7;
+  }
+
+  _gsxLogic(prev, g, s) {
+    if (!this.settings.auto.gsx || !g.active && !prev.active) return;
+    const went = (k, ...vals) => prev[k] !== g[k] && vals.includes(g[k]);
+    const a = this.settings.auto;
+
+    if (went('refueling', 5)) this.info('GSX : avitaillement en cours.');
+    if (went('refueling', 6)) this.say('Refueling complete', 'GSX : avitaillement terminé');
+    if (went('catering', 6)) this.info('GSX : catering terminé.');
+    if (went('boarding', 5)) this.info('GSX : embarquement en cours.');
+    if (went('boarding', 6)) {
+      this.say('Boarding complete', 'GSX : embarquement terminé');
+      this.ask('gsx-before-start', 'Before start checklist?', 'On fait la checklist « Before start » ?', {
+        auto: false, valid: () => this.phase === 'PARKED', onYes: () => this.startChecklist('before-start'),
+      });
+    }
+    if (went('departure', 4, 5) && !(prev.departure === 4 || prev.departure === 5)) {
+      if (!this.view.beacon && a.lights) {
+        this.ac.set('beacon', 'on').then(() => this.say('Pushback requested, beacon on', 'GSX : repoussage demandé, beacon allumé'));
+      } else {
+        this.say('Pushback requested', 'GSX : repoussage demandé');
+      }
+      this.info('GSX te demandera de relâcher le frein de parking quand le tracteur sera prêt.');
+    }
+    if (went('departure', 6)) {
+      this.say('Pushback complete', 'GSX : repoussage terminé');
+      if (this.phase === 'PARKED' && a.flows) {
+        this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (volets, spoilers, autobrake MAX, phare de roulage) ?', {
+          valid: () => this.phase === 'PARKED' || this.phase === 'TAXI_OUT',
+          onYes: () => { this.flight.taxiFlowDone = true; return this.flowTaxi(); },
+        });
+      }
+    }
+    if (went('deboarding', 5)) this.info('GSX : débarquement en cours.');
+    if (went('deboarding', 6)) {
+      this.say('Deboarding complete', 'GSX : débarquement terminé');
+      this.ask('gsx-parking', 'Parking checklist?', 'Tous les passagers sont descendus. On fait la checklist « Parking » ?', {
+        auto: false, valid: () => this.phase === 'PARKED', onYes: () => this.startChecklist('parking'),
+      });
     }
   }
 

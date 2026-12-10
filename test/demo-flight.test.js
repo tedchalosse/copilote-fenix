@@ -21,7 +21,7 @@ test('vol de démonstration complet', { timeout: 200000 }, async () => {
   await new Promise((resolve) => { demo.on('finished', resolve); demo.start(); });
   await new Promise((r) => setTimeout(r, 4000));
   const has = (re) => said.some((x) => re.test(x));
-  for (const re of [/^V1$/, /^Rotate$/, /^Positive climb$/, /^Gear up$/, /standard set/, /Step climb/, /Top of descent in/,
+  for (const re of [/Refueling complete/, /Boarding complete/, /Pushback requested/, /Pushback complete/, /Deboarding complete/, /^V1$/, /^Rotate$/, /^Positive climb$/, /^Gear up$/, /standard set/, /Step climb/, /Top of descent in/,
     /QNH .* set/, /Approach phase activated/, /^Gear down$/, /Ground spoilers armed/, /^Seventy knots$/, /After landing flow complete/]) {
     assert.ok(has(re), `annonce manquante : ${re} \n${said.join('\n')}`);
   }

@@ -107,7 +107,27 @@ const tileDefs = [
   ['V1 / VR / V2', (v) => (v.v1 ? `${v.v1} / ${v.vr} / ${v.v2}` : '—')],
 ];
 $('tiles').innerHTML = tileDefs.map(([k], i) => `<div class="tile"><div class="k">${k}</div><div class="v" id="tile${i}">—</div></div>`).join('');
+const GSX_ROWS = [['refueling', 'Avitaillement'], ['catering', 'Catering'], ['boarding', 'Embarquement'], ['departure', 'Repoussage'], ['deboarding', 'Débarquement']];
+const GSX_STATE = { 0: '—', 1: 'Disponible', 2: 'Indisponible', 3: 'Ignoré', 4: 'Demandé', 5: 'En cours', 6: 'Terminé', 7: 'Se termine' };
+let lastGsxKey = '';
+function showGsx(g) {
+  if (!g) return;
+  const key = JSON.stringify(g);
+  if (key === lastGsxKey) return;
+  lastGsxKey = key;
+  $('gsxTag').textContent = g.active ? 'Détecté' : 'Non détecté';
+  $('gsxTag').classList.toggle('ok', !!g.active);
+  $('gsxList').innerHTML = GSX_ROWS.map(([k, l]) => {
+    const st = g[k] || 0;
+    const cls = st === 4 || st === 5 || st === 7 ? 'run' : st === 6 ? 'done' : '';
+    return `<div class="gsxrow"><span>${l}</span><b class="${cls}">${GSX_STATE[st] || '—'}</b></div>`;
+  }).join('');
+  const running = GSX_ROWS.find(([k]) => [4, 5, 7].includes(g[k]));
+  chip('chipGsx', !g.active ? '' : running ? 'mid' : 'on', !g.active ? 'GSX non détecté' : running ? `GSX : ${running[1].toLowerCase()} ${g[running[0]] === 4 ? 'demandé' : 'en cours'}` : 'GSX détecté');
+}
+
 function showView(p) {
+  showGsx(p.gsx);
   const v = p.view;
   tileDefs.forEach(([, fn], i) => { try { $('tile' + i).textContent = fn(v); } catch { $('tile' + i).textContent = '—'; } });
   const s = p.state;
@@ -169,7 +189,7 @@ function showAtc(a) {
 const AUTO_LABELS = {
   gear: 'Train (rentrer / sortir)', flaps: 'Volets', lights: 'Phares', seatbelts: 'Consignes ceinture',
   baro: 'Altimètres (STD / QNH)', spoilers: 'Spoilers', approachPhase: 'Phase d\'approche (MCDU)',
-  stepClimb: 'Paliers en mode autonome', flows: 'Procédures au sol',
+  stepClimb: 'Paliers en mode autonome', flows: 'Procédures au sol', gsx: 'Réactions aux services GSX',
 };
 $('autoChecks').innerHTML = '<div class="label" style="margin-bottom:2px">LE COPILOTE AGIT TOUT SEUL POUR</div>' +
   Object.entries(AUTO_LABELS).map(([k, l]) => `<label><input type="checkbox" data-auto="${k}"> ${l}</label>`).join('');

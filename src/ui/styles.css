@@ -169,3 +169,10 @@ main { flex: 1; overflow: auto; }
   .phases { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .grid2 { grid-template-columns: 1fr; }
 }
+
+.gsxlist { display: flex; flex-direction: column; gap: 6px; }
+.gsxrow { display: flex; justify-content: space-between; align-items: center; font-size: 13px; border-bottom: 1px solid var(--soft); padding-bottom: 6px; }
+.gsxrow:last-child { border-bottom: 0; padding-bottom: 0; }
+.gsxrow span { color: var(--muted); }
+.gsxrow b.run { color: var(--red); }
+.gsxrow b.done { color: var(--ok); }

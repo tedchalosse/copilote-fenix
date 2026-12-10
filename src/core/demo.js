@@ -26,6 +26,8 @@ class DemoFlight extends EventEmitter {
       S_FCU_EFIS1_BARO_STD: 0, I_FCU_EFIS1_QNH: 1, N_FCU_EFIS1_BARO_HPA: 1018, N_FCU_ALTITUDE: 36000,
       S_FCU_ALTITUDE_SCALE: 0, I_MIP_AUTOBRAKE_LO_L: 0, I_MIP_AUTOBRAKE_MED_L: 0, I_MIP_AUTOBRAKE_MAX_L: 0,
       N_MISC_PERF_TO_V1: 142, N_MISC_PERF_TO_VR: 146, N_MISC_PERF_TO_V2: 151,
+      FSDT_GSX_COUATL_STARTED: 1, FSDT_GSX_REFUELING_STATE: 5, FSDT_GSX_CATERING_STATE: 1, FSDT_GSX_BOARDING_STATE: 1,
+      FSDT_GSX_DEPARTURE_STATE: 1, FSDT_GSX_DEBOARDING_STATE: 1,
       E_FCU_EFIS1_BARO: 0, E_FCU_EFIS2_BARO: 0, E_FCU_ALTITUDE: 0, S_FCU_ALTITUDE: 0, S_FCU_EFIS2_BARO_STD: 0,
     };
     this.s = { ias: 0, alt: 120, agl: 0, vs: 0, onGround: true, gs: 0, eng1: 0, eng2: 0, n1_1: 0, n1_2: 0, parkBrake: true, gearPos: 1, rev1: 0, spoilers: 0, accel: 0, slp: 1013 };
@@ -133,9 +135,19 @@ class DemoFlight extends EventEmitter {
     const lv = this.lv;
     const approach = (v, target, rate) => (v < target ? Math.min(target, v + rate * dt) : Math.max(target, v - rate * dt));
     switch (this.stage) {
-      case 'parked':
-        if (this.t > 4) { s.eng1 = 1; s.eng2 = 1; s.n1_1 = s.n1_2 = 20; s.parkBrake = false; this.stage = 'taxi'; this.t0 = this.t; }
+      case 'parked': {
+        // Services GSX simulés : avitaillement, embarquement, repoussage.
+        const t = this.t;
+        if (t > 4) lv.FSDT_GSX_REFUELING_STATE = 6;
+        if (t > 5 && t <= 14) lv.FSDT_GSX_BOARDING_STATE = 5;
+        if (t > 14) lv.FSDT_GSX_BOARDING_STATE = 6;
+        if (t > 18 && t <= 20) lv.FSDT_GSX_DEPARTURE_STATE = 4;
+        if (t > 20 && t <= 30) { lv.FSDT_GSX_DEPARTURE_STATE = 5; s.parkBrake = false; s.gs = 3.5; }
+        if (t > 24) { s.eng1 = 1; s.eng2 = 1; s.n1_1 = s.n1_2 = 20; }
+        if (t > 30) { lv.FSDT_GSX_DEPARTURE_STATE = 6; s.gs = 0; }
+        if (t > 34) { this.stage = 'taxi'; this.t0 = this.t; }
         break;
+      }
       case 'taxi':
         s.gs = approach(s.gs, 15, 5);
         if (this.t - this.t0 > 22) { this.stage = 'roll'; }
@@ -192,7 +204,12 @@ class DemoFlight extends EventEmitter {
         break;
       case 'taxiin':
         s.gs = 12; s.ias = 0;
-        if (this.t - this.t0 > 40) { s.gs = 0; s.parkBrake = true; s.eng1 = s.eng2 = 0; s.n1_1 = s.n1_2 = 0; this.stage = 'done'; }
+        if (this.t - this.t0 > 40) { s.gs = 0; s.parkBrake = true; s.eng1 = s.eng2 = 0; s.n1_1 = s.n1_2 = 0; this.stage = 'deboard'; this.t0 = this.t; }
+        break;
+      case 'deboard':
+        if (this.t - this.t0 > 6) lv.FSDT_GSX_DEBOARDING_STATE = 5;
+        if (this.t - this.t0 > 18) lv.FSDT_GSX_DEBOARDING_STATE = 6;
+        if (this.t - this.t0 > 24) this.stage = 'done';
         break;
       default:
         break;
