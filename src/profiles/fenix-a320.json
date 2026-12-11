@@ -1,40 +1,195 @@
 {
   "id": "fenix-a320",
   "name": "Fenix A320",
-  "match": ["fenix", "fnx", "a320 ceo", "a319", "a321"],
+  "match": [
+    "fenix",
+    "fnx",
+    "a320 ceo",
+    "a319",
+    "a321"
+  ],
   "mcduSide": 2,
   "controls": {
-    "gear": { "lvar": "S_MIP_GEAR", "values": { "up": 0, "down": 1 } },
-    "flaps": { "lvar": "S_FC_FLAPS", "values": { "0": 0, "1": 1, "2": 2, "3": 3, "FULL": 4 } },
-    "spoilers": { "lvar": "A_FC_SPEEDBRAKE", "values": { "armed": 0, "retracted": 1 } },
-    "landingLights": { "lvars": ["S_OH_EXT_LT_LANDING_L", "S_OH_EXT_LT_LANDING_R"], "values": { "retract": 0, "off": 1, "on": 2 } },
-    "noseLight": { "lvar": "S_OH_EXT_LT_NOSE", "values": { "off": 0, "taxi": 1, "takeoff": 2 } },
-    "rwyTurnoff": { "lvar": "S_OH_EXT_LT_RWY_TURNOFF", "values": { "off": 0, "on": 1 } },
-    "strobe": { "lvar": "S_OH_EXT_LT_STROBE", "values": { "off": 0, "auto": 1, "on": 2 } },
-    "beacon": { "lvar": "S_OH_EXT_LT_BEACON", "values": { "off": 0, "on": 1 } },
-    "wingLights": { "lvar": "S_OH_EXT_LT_WING", "values": { "off": 0, "on": 1 } },
-    "seatbelts": { "lvar": "S_OH_SIGNS", "values": { "off": 0, "on": 1 } },
-    "apuMaster": { "lvar": "S_OH_ELEC_APU_MASTER", "values": { "off": 0, "on": 1 } },
-    "apuStart": { "lvar": "S_OH_ELEC_APU_START", "pulse": true },
-    "apuBleed": { "lvar": "S_OH_PNEUMATIC_APU_BLEED", "values": { "off": 0, "on": 1 } },
-    "autobrakeLo": { "lvar": "S_MIP_AUTOBRAKE_LO", "pulse": true },
-    "autobrakeMed": { "lvar": "S_MIP_AUTOBRAKE_MED", "pulse": true },
-    "autobrakeMax": { "lvar": "S_MIP_AUTOBRAKE_MAX", "pulse": true },
-    "baroStd": { "counters": ["S_FCU_EFIS1_BARO_STD", "S_FCU_EFIS2_BARO_STD"], "std": 1, "qnh": -1 },
-    "baroEncoder": { "counters": ["E_FCU_EFIS1_BARO", "E_FCU_EFIS2_BARO"], "display": "N_FCU_EFIS1_BARO_HPA", "mode": ["S_FCU_EFIS1_BARO_MODE", "S_FCU_EFIS2_BARO_MODE"], "hpa": 1 },
-    "fcuAltitude": { "knob": "S_FCU_ALTITUDE", "push": -1, "pull": 1, "encoder": "E_FCU_ALTITUDE", "display": "N_FCU_ALTITUDE", "scale": "S_FCU_ALTITUDE_SCALE", "scale100": 0, "scale1000": 1 }
+    "gear": {
+      "lvar": "S_MIP_GEAR",
+      "values": {
+        "up": 0,
+        "down": 1
+      }
+    },
+    "flaps": {
+      "lvar": "S_FC_FLAPS",
+      "values": {
+        "0": 0,
+        "1": 1,
+        "2": 2,
+        "3": 3,
+        "FULL": 4
+      }
+    },
+    "spoilers": {
+      "lvar": "A_FC_SPEEDBRAKE",
+      "values": {
+        "armed": 0,
+        "retracted": 1
+      }
+    },
+    "landingLights": {
+      "lvars": [
+        "S_OH_EXT_LT_LANDING_L",
+        "S_OH_EXT_LT_LANDING_R"
+      ],
+      "values": {
+        "retract": 0,
+        "off": 1,
+        "on": 2
+      }
+    },
+    "noseLight": {
+      "lvar": "S_OH_EXT_LT_NOSE",
+      "values": {
+        "off": 0,
+        "taxi": 1,
+        "takeoff": 2
+      }
+    },
+    "rwyTurnoff": {
+      "lvar": "S_OH_EXT_LT_RWY_TURNOFF",
+      "values": {
+        "off": 0,
+        "on": 1
+      }
+    },
+    "strobe": {
+      "lvar": "S_OH_EXT_LT_STROBE",
+      "values": {
+        "off": 0,
+        "auto": 1,
+        "on": 2
+      }
+    },
+    "beacon": {
+      "lvar": "S_OH_EXT_LT_BEACON",
+      "values": {
+        "off": 0,
+        "on": 1
+      }
+    },
+    "wingLights": {
+      "lvar": "S_OH_EXT_LT_WING",
+      "values": {
+        "off": 0,
+        "on": 1
+      }
+    },
+    "seatbelts": {
+      "lvar": "S_OH_SIGNS",
+      "values": {
+        "off": 0,
+        "on": 1
+      }
+    },
+    "apuMaster": {
+      "lvar": "S_OH_ELEC_APU_MASTER",
+      "values": {
+        "off": 0,
+        "on": 1
+      }
+    },
+    "apuStart": {
+      "lvar": "S_OH_ELEC_APU_START",
+      "pulse": true
+    },
+    "apuBleed": {
+      "lvar": "S_OH_PNEUMATIC_APU_BLEED",
+      "values": {
+        "off": 0,
+        "on": 1
+      }
+    },
+    "autobrakeLo": {
+      "lvar": "S_MIP_AUTOBRAKE_LO",
+      "pulse": true
+    },
+    "autobrakeMed": {
+      "lvar": "S_MIP_AUTOBRAKE_MED",
+      "pulse": true
+    },
+    "autobrakeMax": {
+      "lvar": "S_MIP_AUTOBRAKE_MAX",
+      "pulse": true
+    },
+    "baroStd": {
+      "counters": [
+        "S_FCU_EFIS1_BARO_STD",
+        "S_FCU_EFIS2_BARO_STD"
+      ],
+      "std": 1,
+      "qnh": -1
+    },
+    "baroEncoder": {
+      "counters": [
+        "E_FCU_EFIS1_BARO",
+        "E_FCU_EFIS2_BARO"
+      ],
+      "display": "N_FCU_EFIS1_BARO_HPA",
+      "mode": [
+        "S_FCU_EFIS1_BARO_MODE",
+        "S_FCU_EFIS2_BARO_MODE"
+      ],
+      "hpa": 1
+    },
+    "fcuAltitude": {
+      "knob": "S_FCU_ALTITUDE",
+      "push": -1,
+      "pull": 1,
+      "encoder": "E_FCU_ALTITUDE",
+      "display": "N_FCU_ALTITUDE",
+      "scale": "S_FCU_ALTITUDE_SCALE",
+      "scale100": 0,
+      "scale1000": 1
+    }
   },
   "watch": [
-    "S_MIP_GEAR", "S_FC_FLAPS", "A_FC_SPEEDBRAKE",
-    "S_OH_EXT_LT_LANDING_L", "S_OH_EXT_LT_NOSE", "S_OH_EXT_LT_RWY_TURNOFF", "S_OH_EXT_LT_STROBE",
-    "S_OH_EXT_LT_BEACON", "S_OH_SIGNS", "S_OH_ELEC_APU_MASTER", "S_OH_PNEUMATIC_APU_BLEED",
-    "I_OH_ELEC_APU_START_L", "S_FCU_EFIS1_BARO_STD", "I_FCU_EFIS1_QNH", "N_FCU_EFIS1_BARO_HPA",
-    "N_FCU_ALTITUDE", "S_FCU_ALTITUDE_SCALE",
-    "I_MIP_AUTOBRAKE_LO_L", "I_MIP_AUTOBRAKE_MED_L", "I_MIP_AUTOBRAKE_MAX_L",
-    "I_MIP_GEAR_1_L", "I_MIP_GEAR_2_L", "I_MIP_GEAR_3_L",
-    "N_MISC_PERF_TO_V1", "N_MISC_PERF_TO_VR", "N_MISC_PERF_TO_V2"
+    "S_MIP_GEAR",
+    "S_FC_FLAPS",
+    "A_FC_SPEEDBRAKE",
+    "S_OH_EXT_LT_LANDING_L",
+    "S_OH_EXT_LT_NOSE",
+    "S_OH_EXT_LT_RWY_TURNOFF",
+    "S_OH_EXT_LT_STROBE",
+    "S_OH_EXT_LT_BEACON",
+    "S_OH_SIGNS",
+    "S_OH_ELEC_APU_MASTER",
+    "S_OH_PNEUMATIC_APU_BLEED",
+    "I_OH_ELEC_APU_START_L",
+    "S_FCU_EFIS1_BARO_STD",
+    "I_FCU_EFIS1_QNH",
+    "N_FCU_EFIS1_BARO_HPA",
+    "N_FCU_ALTITUDE",
+    "S_FCU_ALTITUDE_SCALE",
+    "I_MIP_AUTOBRAKE_LO_L",
+    "I_MIP_AUTOBRAKE_MED_L",
+    "I_MIP_AUTOBRAKE_MAX_L",
+    "I_MIP_GEAR_1_L",
+    "I_MIP_GEAR_2_L",
+    "I_MIP_GEAR_3_L",
+    "N_MISC_PERF_TO_V1",
+    "N_MISC_PERF_TO_VR",
+    "N_MISC_PERF_TO_V2",
+    "E_FCU_ALTITUDE",
+    "S_FCU_ALTITUDE",
+    "E_FCU_EFIS1_BARO",
+    "E_FCU_EFIS2_BARO",
+    "S_FCU_EFIS2_BARO_STD",
+    "S_FCU_EFIS1_BARO_MODE",
+    "S_FCU_EFIS2_BARO_MODE"
   ],
-  "speeds": { "v1": "N_MISC_PERF_TO_V1", "vr": "N_MISC_PERF_TO_VR", "v2": "N_MISC_PERF_TO_V2" },
+  "speeds": {
+    "v1": "N_MISC_PERF_TO_V1",
+    "vr": "N_MISC_PERF_TO_VR",
+    "v2": "N_MISC_PERF_TO_V2"
+  },
   "toTest": [
     "A_FC_SPEEDBRAKE : 0 = armé, 1 = rentré (à confirmer en vol)",
     "I_FCU_EFIS1_QNH : voyant QNH (sert à savoir si l'altimètre est en STD)",

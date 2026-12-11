@@ -67,10 +67,35 @@ class Aircraft {
     return ok;
   }
 
+  // Les boutons rotatifs du Fenix sont des compteurs de crans : on part TOUJOURS de la valeur
+  // lue dans le simulateur (jamais de zéro) et on écrit directement le nouveau total.
+  // Le simulateur n'est relu que toutes les 250 ms : on garde en mémoire ce qu'on vient d'écrire.
+  _counterBase(lvar) {
+    const mem = this._counters && this._counters[lvar];
+    const simVal = this.demo ? this.demo.read(lvar) : this.sim.readLvar(lvar);
+    if (mem && Date.now() - mem.t < 1500) return mem.v;
+    return Number.isFinite(simVal) ? simVal : null;
+  }
+
+  async writeCounter(lvar, value) {
+    this._counters = this._counters || {};
+    this._counters[lvar] = { v: value, t: Date.now() };
+    if (this.demo) { this.demo.write(lvar, value); return true; }
+    // compteur : écriture par SimConnect (comme le fait le simulateur), sinon par l'interface Fenix
+    try { this.sim.writeLvar(lvar, value); return true; } catch (e) { /* simulateur non relié */ }
+    try { await this.fenix.writeInt(lvar, value); return true; } catch (e2) {
+      this.log(`Échec écriture compteur ${lvar}=${value} (${e2.message})`);
+      return false;
+    }
+  }
+
   async stepCounter(lvar, delta) {
-    const cur = await this.read(lvar);
-    const base = Number.isFinite(cur) ? cur : 0;
-    return this.write(lvar, base + delta);
+    const base = this._counterBase(lvar);
+    if (base === null) {
+      this.log(`Compteur ${lvar} illisible dans le simulateur : geste annulé`);
+      return false;
+    }
+    return this.writeCounter(lvar, base + delta);
   }
 
   async setBaroStd(std) {
@@ -81,29 +106,33 @@ class Aircraft {
     return ok;
   }
 
+  // Tourne un bouton jusqu'à ce que l'affichage montre la valeur voulue (quelques essais au plus).
+  async _turnUntil({ counters, display, target, step, tolerance, label }) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await wait(attempt ? 500 : 0);
+      const cur = await this.read(display);
+      if (!Number.isFinite(cur)) {
+        this.log(`${label} : affichage ${display} illisible`);
+        return false;
+      }
+      const clicks = Math.round((target - cur) / step);
+      this.log(`${label} : affiché ${cur}, voulu ${target}, ${clicks} cran(s)`);
+      if (Math.abs(target - cur) <= tolerance || clicks === 0) return Math.abs(target - cur) <= tolerance;
+      for (const lv of counters) if (!(await this.stepCounter(lv, clicks))) return false;
+    }
+    const after = await this.read(display);
+    this.log(`${label} : après réglage, affiché ${after}`);
+    return Number.isFinite(after) && Math.abs(after - target) <= tolerance;
+  }
+
   async setQnh(hpa) {
     const target = Math.round(hpa);
     const enc = this.ctl('baroEncoder');
     for (const m of enc.mode) await this.write(m, enc.hpa);
     await this.setBaroStd(false);
-    await wait(300);
-    const cur = await this.read(enc.display);
-    if (!Number.isFinite(cur) || cur < 900 || cur > 1100) {
-      this.log(`QNH : lecture de l'affichage impossible (${cur}), réglage abandonné`);
-      return false;
-    }
-    let delta = target - Math.round(cur);
-    const dir = Math.sign(delta);
-    let guard = 0;
-    while (delta !== 0 && guard++ < 120) {
-      for (const lv of enc.counters) await this.stepCounter(lv, dir);
-      delta -= dir;
-      await wait(40);
-    }
-    await wait(300);
-    const after = await this.read(enc.display);
-    const ok = Number.isFinite(after) && Math.abs(after - target) < 1;
-    this.log(`Geste : QNH ${target} ${ok ? 'OK' : `à vérifier (affiché ${after})`}`);
+    await wait(600);
+    const ok = await this._turnUntil({ counters: enc.counters, display: enc.display, target, step: 1, tolerance: 0.5, label: 'QNH' });
+    this.log(`Geste : QNH ${target} ${ok ? 'OK' : 'ÉCHEC'}`);
     return ok;
   }
 
@@ -114,25 +143,18 @@ class Aircraft {
       this.log('FCU : altitude affichée illisible');
       return false;
     }
-    const diff = feet - cur;
-    if (diff === 0) return true;
-    const big = diff % 1000 === 0;
-    await this.write(c.scale, big ? c.scale1000 : c.scale100);
-    await wait(100);
-    const step = big ? 1000 : 100;
-    let clicks = Math.round(diff / step);
-    const dir = Math.sign(clicks);
-    let guard = 0;
-    while (clicks !== 0 && guard++ < 500) {
-      await this.stepCounter(c.encoder, dir);
-      clicks -= dir;
-      await wait(35);
+    // gros écart : crans de 1000 ft, puis on finit en crans de 100 ft
+    let ok = true;
+    if (Math.abs(feet - cur) >= 1000) {
+      await this.write(c.scale, c.scale1000);
+      await wait(150);
+      const coarse = Math.round((feet - cur) / 1000) * 1000 + cur;
+      await this._turnUntil({ counters: [c.encoder], display: c.display, target: coarse, step: 1000, tolerance: 500, label: 'FCU (1000 ft)' });
     }
     await this.write(c.scale, c.scale100);
-    await wait(300);
-    const after = await this.read(c.display);
-    const ok = Number.isFinite(after) && Math.abs(after - feet) < 50;
-    this.log(`Geste : FCU altitude ${feet} ${ok ? 'OK' : `à vérifier (affiché ${after})`}`);
+    await wait(150);
+    ok = await this._turnUntil({ counters: [c.encoder], display: c.display, target: feet, step: 100, tolerance: 50, label: 'FCU (100 ft)' });
+    this.log(`Geste : FCU altitude ${feet} ${ok ? 'OK' : 'ÉCHEC'}`);
     return ok;
   }
 
