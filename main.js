@@ -18,9 +18,16 @@ const { Voice, COPILOT_VOICES, readAtcKey } = require('./src/core/voice');
 
 const MODEL_URL = 'https://ccoreilly.github.io/vosk-browser/models/vosk-model-small-en-us-0.15.tar.gz';
 
-if (!app.requestSingleInstanceLock()) {
-  app.quit();
-  process.exit(0);
+// Une seule fenêtre à la fois. Si une AUTRE version tourne encore (ancienne version de test),
+// on lui demande de se fermer et on prend sa place, pour repartir de zéro.
+const LOCK_DATA = { version: app.getVersion() };
+let gotLock = app.requestSingleInstanceLock(LOCK_DATA);
+async function waitForLock() {
+  for (let i = 0; i < 20 && !gotLock; i++) {
+    await new Promise((r) => setTimeout(r, 300));
+    gotLock = app.requestSingleInstanceLock(LOCK_DATA);
+  }
+  return gotLock;
 }
 
 let win = null;
@@ -267,9 +274,17 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
 }
 
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('second-instance', (_e, _argv, _cwd, data) => {
+  if (data && data.version && data.version !== app.getVersion()) {
+    log(`Version ${data.version} lancée : je me ferme pour lui laisser la place.`);
+    app.quit();
+    return;
+  }
+  if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+});
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (!gotLock && !(await waitForLock())) { app.quit(); return; }
   openLog();
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(permission === 'media'));
   voice = new Voice(userDir());
@@ -329,4 +344,8 @@ app.on('will-quit', () => {
   if (modelServer) modelServer.close();
 });
 
-app.on('window-all-closed', () => app.quit());
+// Fermer la fenêtre arrête tout le logiciel (rien ne reste en arrière-plan).
+app.on('window-all-closed', () => {
+  app.quit();
+  setTimeout(() => app.exit(0), 3000).unref();
+});
