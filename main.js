@@ -145,6 +145,7 @@ function startDemo() {
   copilot.flight = {};
   copilot.paused = false;
   copilot.timeScale = demo.speed;
+  copilot.settleMs = 0;
   copilot.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
   demo.on('state', (s) => copilot.onState(s));
   demo.on('screen', (side, xml) => copilot.onMcduScreen(side, xml));
@@ -161,6 +162,7 @@ function stopDemo() {
   demo = null;
   aircraft.demo = null;
   copilot.timeScale = 1;
+  copilot.settleMs = 8000;
   copilot.phase = null;
   copilot.flight = {};
   setStatus({ demo: false });

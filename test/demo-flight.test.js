@@ -12,7 +12,7 @@ test('vol de démonstration complet', { timeout: 200000 }, async () => {
   demo.speed = 6;
   const ac = new Aircraft({ profile, log: () => {} });
   ac.demo = demo;
-  const co = new Copilot({ aircraft: ac, profile, settings: { timeoutSec: 3 }, log: () => {} });
+  const co = new Copilot({ aircraft: ac, profile, settings: { timeoutSec: 3 }, log: () => {}, settleMs: 0 });
   co.timeScale = demo.speed;
   const said = [];
   co.on('bubble', (b) => said.push(b.en || b.fr));

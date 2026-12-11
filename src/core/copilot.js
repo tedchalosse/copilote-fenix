@@ -51,7 +51,7 @@ function mergeSettings(base, over) {
 }
 
 class Copilot extends EventEmitter {
-  constructor({ aircraft, profile, settings, log }) {
+  constructor({ aircraft, profile, settings, log, settleMs }) {
     super();
     this.ac = aircraft;
     this.profile = profile;
@@ -73,6 +73,7 @@ class Copilot extends EventEmitter {
     this.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
     this.paused = false;
     this.timeScale = 1;
+    this.settleMs = settleMs == null ? 8000 : settleMs; // données stables exigées au démarrage
     this.gsx = gsxLib.readGsx(null);
   }
 
@@ -297,7 +298,21 @@ class Copilot extends EventEmitter {
     this.view = this._buildView(s);
     const prevGsx = this.gsx;
     this.gsx = gsxLib.readGsx(s.lv);
-    if (!this.phase) this._initPhase(s);
+    // Chargement du simulateur (écran « Prêt à voler », téléportation) : les valeurs sautent pendant
+    // quelques secondes. On ne démarre qu'avec des données stables 8 s, et on repart de zéro sur un saut.
+    const jump = this.prev && (Math.abs((s.alt || 0) - (this.prev.alt || 0)) > 3000 || (s.onGround !== this.prev.onGround && Math.abs((s.alt || 0) - (this.prev.alt || 0)) > 1000));
+    if (jump && this.phase) { this.log('Saut de position (chargement ou téléportation) : je reprends la phase de vol à zéro.'); this.phase = null; this.flight = {}; delete this.timers.hold_init; }
+    if (!this.phase) {
+      const steady = this.prev && s.onGround === this.prev.onGround && Math.abs((s.alt || 0) - (this.prev.alt || 0)) < 200 && !(s.alt === 0 && s.ias === 0 && !s.onGround);
+      if (this.settleMs > 0 && !this._hold('init', steady, this.settleMs)) {
+        this.emit('view', { gsx: this.gsx, view: this.view, phase: null, phaseFr: 'En attente du simulateur', state: { ias: s.ias, alt: s.alt, agl: s.agl, vs: s.vs, gs: s.gs, onGround: s.onGround, title: s.title } });
+        return;
+      }
+      this._initPhase(s);
+    }
+    if (!s.onGround) delete this.timers.hold_gnd;
+    // temps réellement passé en vol (sert à reconnaître un vrai atterrissage)
+    if (!s.onGround && s.agl > 100 && s.ias > 80) this.flight.airMs = (this.flight.airMs || 0) + (this.prev && this.prev.t && s.t ? Math.min(2000, s.t - this.prev.t) : 250) * this.timeScale;
     this._updatePhase(s);
     if (!this.paused) this._phaseLogic(s);
     if (!this.paused) this._gsxLogic(prevGsx, this.gsx, s);
@@ -341,6 +356,13 @@ class Copilot extends EventEmitter {
     return (Date.now() - this.timers['hold_' + key]) * this.timeScale >= ms;
   }
 
+  // Retour au sol : vrai atterrissage seulement après au moins une minute de vol réel.
+  _groundAgain() {
+    if (!this._hold('gnd', true, 1500)) return;
+    if ((this.flight.airMs || 0) >= 60000) { this.flight.realLanding = true; this._setPhase('LANDING'); }
+    else { this.log('Au sol sans vrai vol : pas de procédure d\'atterrissage.'); this.phase = null; delete this.timers.hold_init; }
+  }
+
   _updatePhase(s) {
     const p = this.phase;
     const n1 = ((s.n1_1 || 0) + (s.n1_2 || 0)) / 2;
@@ -348,7 +370,7 @@ class Copilot extends EventEmitter {
       case 'PARKED':
         if (s.onGround && s.enginesRunning > 0 && this.prev && this.prev.enginesRunning === 0 && !this.flight.beforePushDone) this.beforePushback('Mise en route');
         if (s.onGround && s.enginesRunning > 0 && s.gs > 3 && !this._gsxPushing()) this._setPhase('TAXI_OUT');
-        if (!s.onGround) this._setPhase('CLIMB');
+        if (this._hold('air', !s.onGround && s.agl > 100 && s.ias > 80, 5000)) this._setPhase('CLIMB');
         break;
       case 'TAXI_OUT':
         if (s.onGround && s.ias > 40 && n1 > 50) this._setPhase('TAKEOFF');
@@ -361,7 +383,7 @@ class Copilot extends EventEmitter {
       case 'CLIMB':
         if (this._hold('crz', s.alt > 9000 && Math.abs(s.vs) < 250, 45000)) this._setPhase('CRUISE');
         else if (this._hold('dsc1', s.vs < -800 && s.alt > 3000, 30000)) this._setPhase('DESCENT');
-        if (s.onGround) this._setPhase('LANDING');
+        if (s.onGround) this._groundAgain();
         break;
       case 'CRUISE':
         if (this._hold('dsc', s.vs < -700, 12000)) this._setPhase('DESCENT');
@@ -372,7 +394,7 @@ class Copilot extends EventEmitter {
         else if (this._hold('crz2', Math.abs(s.vs) < 250 && s.alt > 9000, 60000)) this._setPhase('CRUISE');
         break;
       case 'APPROACH':
-        if (s.onGround) this._setPhase('LANDING');
+        if (s.onGround) this._groundAgain();
         else if (this._hold('ga', s.vs > 1500 && s.agl > 100, 4000) && this.flight.minAgl !== undefined && s.agl > this.flight.minAgl + 300) {
           this.warn('Go around', 'Remise des gaz : je repasse en montée.');
           for (const k of ['posclimb', 'gearUpT', 'taxiLtOff', 'c1000', 'minAgl']) delete this.flight[k];
@@ -407,11 +429,11 @@ class Copilot extends EventEmitter {
     }
     if (p === 'DESCENT') this.info('Début de descente.');
     if (p === 'APPROACH') this.info('Approche : je surveille la configuration.');
-    if (p === 'TAXI_IN' && a.flows) {
+    if (p === 'TAXI_IN' && a.flows && this.flight.realLanding) {
       this.ask('after-landing-flow', 'After landing flow?', 'Je fais la procédure après atterrissage ?', { onYes: () => this.flowAfterLanding() });
     }
     if (p === 'PARKED') { this.flight.taxiFlowDone = false; this.flight.beforePushDone = false; this.flight.apuDepDone = false; }
-    if (p === 'PARKED' && old === 'TAXI_IN' && a.flows) {
+    if (p === 'PARKED' && old === 'TAXI_IN' && a.flows && this.flight.realLanding) {
       this.ask('shutdown-flow', 'Shutdown flow?', 'Je fais la procédure d\'arrêt (seat belts, beacon, phares) ?', { onYes: () => this.flowShutdown() });
     }
   }

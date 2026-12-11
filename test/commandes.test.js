@@ -13,7 +13,7 @@ function setup(air) {
   const w = demo.write.bind(demo);
   demo.write = (n, v) => { writes.push([n, v]); w(n, v); };
   const ac = new Aircraft({ profile, log: () => {} }); ac.demo = demo;
-  const co = new Copilot({ aircraft: ac, profile, settings: {}, log: () => {} });
+  const co = new Copilot({ aircraft: ac, profile, settings: {}, log: () => {}, settleMs: 0 });
   const said = []; co.on('bubble', (b) => said.push(b.en || b.fr));
   co.onState({ ias: air ? 250 : 0, alt: air ? 8000 : 120, agl: air ? 7900 : 0, vs: 0, onGround: !air, gs: air ? 250 : 0, zulu: 50000, enginesRunning: 2, lv: demo.lv, slp: 1009 });
   return { demo, co, writes, said };
@@ -121,4 +121,29 @@ test('APU démarré à la fin de l\'embarquement, puis APU bleed', { timeout: 30
   clearInterval(timer);
   assert.strictEqual(demo.lv.S_OH_ELEC_APU_MASTER, 1, 'APU master');
   assert.strictEqual(demo.lv.S_OH_PNEUMATIC_APU_BLEED, 1, 'APU bleed ouvert : ' + said.join(' / '));
+});
+
+test('chargement du simulateur : aucune procédure lancée', { timeout: 30000 }, async () => {
+  const demo = new DemoFlight();
+  const ac = new Aircraft({ profile, log: () => {} }); ac.demo = demo;
+  const co = new Copilot({ aircraft: ac, profile, settings: { timeoutSec: 3 }, log: () => {} });
+  co.timeScale = 4;
+  const asked = []; co.on('pending', (p) => { if (p) asked.push(p.en); });
+  const said = []; co.on('bubble', (b) => said.push(b.en || b.fr));
+  const t0 = Date.now();
+  // écran « Prêt à voler » : valeurs qui sautent (en l'air, puis au sol, moteurs coupés, frein serré)
+  const frames = [
+    { onGround: false, alt: 0, agl: 0, ias: 0 }, { onGround: false, alt: 5000, agl: 5000, ias: 120 },
+    { onGround: true, alt: 15, agl: 0, ias: 0 }, { onGround: false, alt: 15, agl: 0, ias: 0 }, { onGround: true, alt: 15, agl: 0, ias: 0 },
+  ];
+  let i = 0;
+  const tick = setInterval(() => {
+    const f = frames[Math.min(i++, frames.length - 1)];
+    co.onState({ vs: 0, gs: 0, zulu: 50000, enginesRunning: 0, parkBrake: true, lv: demo.lv, t: Date.now(), ...f });
+  }, 250);
+  await new Promise((r) => setTimeout(r, 6000));
+  clearInterval(tick);
+  assert.ok(!asked.some((q) => /After landing|Shutdown/.test(q)), 'aucune procédure d\'atterrissage : ' + asked.join(' / '));
+  assert.ok(!said.some((x) => /flow complete/.test(x)), said.join(' / '));
+  assert.strictEqual(co.phase, 'PARKED');
 });

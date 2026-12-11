@@ -24,7 +24,7 @@ test('suit le niveau autorisé et demande le palier', { timeout: 60000 }, async 
   await new Promise((r) => srv.listen(PORT, '127.0.0.1', r));
   const demo = new DemoFlight(); demo.lv.N_FCU_ALTITUDE = 35000;
   const ac = new Aircraft({ profile, log: () => {} }); ac.demo = demo;
-  const co = new Copilot({ aircraft: ac, profile, settings: { timeoutSec: 3 }, log: () => {} });
+  const co = new Copilot({ aircraft: ac, profile, settings: { timeoutSec: 3 }, log: () => {}, settleMs: 0 });
   co.onState({ ias: 280, alt: 35000, agl: 34000, vs: 0, onGround: false, gs: 450, zulu: 50000, enginesRunning: 2, lv: demo.lv });
   const link = new AtcLat(() => {});
   link.on('state', (st) => co.setAtcLat(st, link));
