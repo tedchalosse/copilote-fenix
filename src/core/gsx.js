@@ -9,6 +9,7 @@ const GSX_VARS = {
   boarding: 'FSDT_GSX_BOARDING_STATE',
   departure: 'FSDT_GSX_DEPARTURE_STATE',
   deboarding: 'FSDT_GSX_DEBOARDING_STATE',
+  pushStatus: 'FSDT_GSX_PUSHBACK_STATUS', // 0 = pas de tracteur, > 0 = tracteur attelé / repoussage en cours
 };
 
 const STATE_FR = { 0: '—', 1: 'Disponible', 2: 'Indisponible', 3: 'Ignoré', 4: 'Demandé', 5: 'En cours', 6: 'Terminé', 7: 'Se termine' };

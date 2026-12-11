@@ -432,7 +432,7 @@ class Copilot extends EventEmitter {
     if (p === 'TAXI_IN' && a.flows && this.flight.realLanding) {
       this.ask('after-landing-flow', 'After landing flow?', 'Je fais la procédure après atterrissage ?', { onYes: () => this.flowAfterLanding() });
     }
-    if (p === 'PARKED') { this.flight.taxiFlowDone = false; this.flight.beforePushDone = false; this.flight.apuDepDone = false; }
+    if (p === 'PARKED') { this.flight.taxiFlowDone = false; this.flight.beforePushDone = false; this.flight.apuDepDone = false; this.flight.pushSeen = false; this.flight.pushEnded = false; }
     if (p === 'PARKED' && old === 'TAXI_IN' && a.flows && this.flight.realLanding) {
       this.ask('shutdown-flow', 'Shutdown flow?', 'Je fais la procédure d\'arrêt (seat belts, beacon, phares) ?', { onYes: () => this.flowShutdown() });
     }
@@ -721,13 +721,16 @@ class Copilot extends EventEmitter {
   // ---------- GSX ----------
   _gsxPushing() {
     const d = this.gsx.departure;
-    return d === 4 || d === 5 || d === 7;
+    return d === 4 || d === 5 || d === 7 || this.gsx.pushStatus > 0;
   }
 
   _gsxLogic(prev, g, s) {
     if (!this.settings.auto.gsx || !g.active && !prev.active) return;
     const went = (k, ...vals) => prev[k] !== g[k] && vals.includes(g[k]);
     const a = this.settings.auto;
+    for (const k of ['refueling', 'catering', 'boarding', 'departure', 'deboarding', 'pushStatus']) {
+      if (prev[k] !== g[k]) this.log(`GSX ${k} : ${prev[k]} → ${g[k]}`);
+    }
 
     if (went('refueling', 5)) this.info('GSX : avitaillement en cours.');
     if (went('refueling', 6)) this.say('Refueling complete', 'GSX : avitaillement terminé');
@@ -744,9 +747,15 @@ class Copilot extends EventEmitter {
       this.beforePushback('GSX : repoussage demandé');
       this.info('GSX te demandera de relâcher le frein de parking quand le tracteur sera prêt.');
     }
-    if (went('departure', 6)) {
+    // Fin du repoussage : GSX passe en « terminé » (6), OU le service quitte « demandé / en cours »
+    // pour un autre état, OU le tracteur se détache (statut de repoussage qui revient à 0).
+    const pushing = (x) => x.departure === 4 || x.departure === 5 || x.departure === 7 || x.pushStatus > 0;
+    if (pushing(g)) this.flight.pushSeen = true;
+    if (this.flight.pushSeen && !this.flight.pushEnded && !pushing(g) && (pushing(prev) || went('departure', 6))) {
+      this.flight.pushEnded = true;
+      this.log(`GSX : fin du repoussage détectée (départ ${prev.departure} → ${g.departure}, tracteur ${prev.pushStatus} → ${g.pushStatus})`);
       this.say('Pushback complete', 'GSX : repoussage terminé');
-      if (this.phase === 'PARKED' && a.flows) {
+      if ((this.phase === 'PARKED' || this.phase === 'TAXI_OUT') && a.flows && !this.flight.taxiFlowDone) {
         this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (volets, spoilers, autobrake MAX, phare de roulage) ?', {
           valid: () => this.phase === 'PARKED' || this.phase === 'TAXI_OUT',
           onYes: () => { this.flight.taxiFlowDone = true; return this.flowTaxi(); },

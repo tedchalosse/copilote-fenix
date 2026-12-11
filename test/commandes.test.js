@@ -147,3 +147,17 @@ test('chargement du simulateur : aucune procédure lancée', { timeout: 30000 },
   assert.ok(!said.some((x) => /flow complete/.test(x)), said.join(' / '));
   assert.strictEqual(co.phase, 'PARKED');
 });
+
+test('fin du repoussage : GSX revient à « disponible » sans passer par « terminé »', { timeout: 20000 }, async () => {
+  const { demo, co } = setup(false);
+  co.settings.auto.apuDeparture = false; co.settings.auto.seatbelts = true;
+  const asked = []; co.on('pending', (p) => { if (p) asked.push(p.en); });
+  const said = []; co.on('bubble', (b) => said.push(b.en || b.fr));
+  const st = (dep, push, gs) => co.onState({ ias: 0, alt: 120, agl: 0, vs: 0, onGround: true, gs, zulu: 50000, enginesRunning: 0, lv: { ...demo.lv, FSDT_GSX_COUATL_STARTED: 1, FSDT_GSX_DEPARTURE_STATE: dep, FSDT_GSX_PUSHBACK_STATUS: push } });
+  st(1, 0, 0); st(4, 0, 0); st(5, 3, 2); st(5, 5, 3); st(1, 0, 0);
+  await new Promise((r) => setTimeout(r, 900));
+  assert.ok(said.includes('Pushback complete'), said.join(' / '));
+  co.answer(false); // question APU éventuelle
+  await new Promise((r) => setTimeout(r, 900));
+  assert.ok(asked.includes('After start flow?') || co.queue.some((q) => q.en === 'After start flow?'), asked.join(' / '));
+});
