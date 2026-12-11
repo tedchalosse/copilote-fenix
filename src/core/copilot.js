@@ -18,7 +18,7 @@ const DEFAULT_SETTINGS = {
   timeoutSec: 10,
   auto: {
     gear: true, flaps: true, lights: true, seatbelts: false, baro: true, spoilers: true,
-    approachPhase: true, stepClimb: true, flows: true, gsx: true,
+    approachPhase: true, stepClimb: true, flows: true, gsx: true, atcAltitude: true,
   },
   transAlt: 5000,
   transLevel: 6000,
@@ -83,16 +83,84 @@ class Copilot extends EventEmitter {
 
   get atc() {
     const m = this.settings.atcMode;
-    if (m === 'auto') return this.beyondDetected ? 'beyond' : 'autonome';
+    if (m === 'auto') return this.atcLat ? 'atclat' : this.beyondDetected ? 'beyond' : 'autonome';
     return m;
   }
 
   setBeyondDetected(v) {
     if (this.beyondDetected !== v) {
       this.beyondDetected = v;
-      this.emit('atc', { mode: this.atc, detected: v });
+      this.emit('atc', { mode: this.atc, detected: v, atcLat: !!this.atcLat });
       if (this.settings.atcMode === 'auto') this.info(v ? 'Beyond ATC détecté : je ne touche ni aux fréquences ni au transpondeur.' : 'Beyond ATC non détecté : mode autonome.');
     }
+  }
+
+  // ---------- ATC Les Ailes Tricolores ----------
+  // atcLink : objet { request(kind, fl) } fourni par l'appli (liaison réseau locale)
+  setAtcLat(st, atcLink) {
+    const was = !!this.atcLat;
+    const prev = this.atcLat;
+    this.atcLat = st || null;
+    if (atcLink) this.atcLink = atcLink;
+    if (was !== !!st) {
+      this.emit('atc', { mode: this.atc, detected: this.beyondDetected, atcLat: !!st });
+      if (this.settings.atcMode === 'auto' || this.settings.atcMode === 'atclat') {
+        this.info(st ? 'ATC Les Ailes Tricolores relié : je suis les niveaux qu\'il autorise et je fais les demandes de palier.' : 'ATC Les Ailes Tricolores n\'est plus relié.');
+      }
+    }
+    if (st && this.atc === 'atclat' && !this.paused) this._atcLatLogic(prev, st);
+  }
+
+  _atcLatLogic(prev, st) {
+    const a = this.settings.auto;
+    // message du contrôle : on l'affiche dans le fil
+    const last = st.lastAtc;
+    if (last && (!prev || !prev.lastAtc || prev.lastAtc.at !== last.at || prev.lastAtc.text !== last.text)) {
+      this.emit('bubble', { en: null, fr: `${last.station} : ${last.text}`, kind: 'atc', t: Date.now() });
+    }
+    // niveau / altitude autorisés
+    const ft = Number(st.clearedFt);
+    const before = prev ? Number(prev.clearedFt) : NaN;
+    const already = Number.isFinite(this.view.fcuAlt) && Math.abs(this.view.fcuAlt - ft) < 50;
+    if (Number.isFinite(ft) && ft > 0 && ft !== before && this.state && !already) {
+      const lvl = ft >= 10000 && ft % 1000 === 0 && ft >= (this.settings.transAlt || 5000) + 1000 ? flText(ft) : `${spellDigits(ft)} feet`;
+      const fr = ft >= 10000 ? `FL${Math.round(ft / 100)}` : `${ft} ft`;
+      if (this.state.onGround) {
+        this.ask('atc-alt-' + ft, `Initial climb ${lvl}, set?`, `Le contrôle nous donne ${fr} en montée initiale. Je l'affiche au FCU ?`, {
+          auto: a.atcAltitude !== false, valid: () => this.atcLat && Number(this.atcLat.clearedFt) === ft,
+          onYes: async () => {
+            const ok = await this.ac.setFcuAltitude(ft);
+            this.say(`${lvl} set`, ok ? `${fr} affiché au FCU` : 'Je n\'ai pas pu afficher l\'altitude : vérifie le FCU');
+          },
+        });
+      } else {
+        const up = ft > (this.state.alt || 0);
+        this.ask('atc-alt-' + ft, `${up ? 'Climb' : 'Descend'} ${lvl}, set?`, `Le contrôle nous autorise ${fr}. Je l'affiche et j'engage la ${up ? 'montée' : 'descente'} ?`, {
+          auto: a.atcAltitude !== false, valid: () => this.atcLat && Number(this.atcLat.clearedFt) === ft,
+          onYes: async () => {
+            const ok = await this.ac.setFcuAltitude(ft);
+            if (ok) await this.ac.pullAltitude();
+            this.say(`${lvl} set`, ok ? `${fr} affiché, ${up ? 'montée' : 'descente'} engagée` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
+          },
+        });
+      }
+    }
+    // palier proposé par le contrôle : le copilote fait la demande
+    const so = st.stepOffer;
+    if (so && so.fl && (!prev || !prev.stepOffer || prev.stepOffer.fl !== so.fl)) {
+      this.ask('atc-step-' + so.fl, `Request flight level ${spellDigits(so.fl)}?`, `Le contrôle propose le palier FL${so.fl}. Je fais la demande ?`, {
+        auto: a.stepClimb, valid: () => this.atcLat && this.atcLat.stepOffer && this.atcLat.stepOffer.fl === so.fl,
+        onYes: () => this.requestAtc('level', so.fl),
+      });
+    }
+  }
+
+  async requestAtc(kind, fl) {
+    if (!this.atcLink) return false;
+    const ok = await this.atcLink.request(kind, fl);
+    if (ok) this.say(kind === 'level' ? `Requesting flight level ${spellDigits(fl)}` : 'Requesting descent', kind === 'level' ? `Demande du FL${fl} envoyée au contrôle` : 'Demande de descente envoyée au contrôle');
+    else this.warn('Request not sent', 'Le contrôle n\'a pas accepté la demande');
+    return ok;
   }
 
   // ---------- bulles ----------
@@ -531,7 +599,9 @@ class Copilot extends EventEmitter {
           if (ok) await this.ac.pullAltitude();
           this.say(`${flText(fl)} set, climbing`, ok ? `FL${Math.round(fl / 100)} affiché, montée engagée` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
         };
-        if (atc === 'autonome') {
+        if (atc === 'atclat') {
+          this.info('Le contrôle va nous proposer ce palier : je ferai la demande et j\'afficherai le niveau dès qu\'il sera autorisé.');
+        } else if (atc === 'autonome') {
           this.ask('step-' + key, `Climb ${flText(fl)}?`, `Je monte au FL${Math.round(fl / 100)} ?`, { auto: a.stepClimb, onYes: doClimb });
         } else {
           this.info(`Demande la montée au contrôle. Je n'afficherai le FL${Math.round(fl / 100)} qu'après ton feu vert.`);
@@ -547,11 +617,15 @@ class Copilot extends EventEmitter {
         this.once(key + 'pre', () => {
           const nm = info.td.nm !== null ? `${info.td.nm} miles` : `${Math.round(info.td.mins)} minutes`;
           this.say(`Top of descent in ${nm}`, `Top of descent dans ${nm.replace('miles', 'NM')}`);
-          if (atc !== 'autonome') this.info('Pense à demander la descente au contrôle.');
+          if (atc === 'atclat') this.info('Le contrôle va nous donner la descente : j\'afficherai le niveau dès qu\'il l\'autorise.');
+          else if (atc !== 'autonome') this.info('Pense à demander la descente au contrôle.');
         });
       }
       if (info.td.mins <= 0) this.once(key + 'now', () => this.say('Top of descent', 'Nous sommes au point de descente'));
-      if (info.td.mins <= -1.5 && s.vs > -300) this.once(key + 'late', () => this.warn('We are past top of descent', 'On a dépassé le point de descente'));
+      if (info.td.mins <= -1.5 && s.vs > -300) this.once(key + 'late', () => {
+        this.warn('We are past top of descent', 'On a dépassé le point de descente');
+        if (atc === 'atclat') this.ask('atc-descent', 'Request descent?', 'Je demande la descente au contrôle ?', { auto: a.stepClimb, valid: () => this.phase === 'CRUISE', onYes: () => this.requestAtc('descent') });
+      });
     }
 
     // Phase d'approche

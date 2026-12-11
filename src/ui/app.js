@@ -180,16 +180,16 @@ function showStatus(s) {
 $('demoBtn').addEventListener('click', () => (status.demo ? api.stopDemo() : api.startDemo()));
 
 function showAtc(a) {
-  const names = { beyond: 'Beyond ATC', autonome: 'Autonome', autre: 'Autre ATC' };
-  chip('chipAtc', a.mode === 'beyond' ? 'on' : '', `Mode ${names[a.mode] || a.mode}`);
-  $('atcAutoNote').textContent = a.detected ? 'Beyond détecté' : 'Beyond non détecté';
+  const names = { atclat: 'ATC LAT relié', beyond: 'Beyond ATC', autonome: 'Autonome', autre: 'Autre ATC' };
+  chip('chipAtc', a.mode === 'beyond' || a.mode === 'atclat' ? 'on' : '', a.mode === 'atclat' ? names.atclat : `Mode ${names[a.mode] || a.mode}`);
+  $('atcAutoNote').textContent = a.atcLat ? 'ATC LAT relié' : a.detected ? 'Beyond détecté' : 'aucun ATC détecté';
 }
 
 // ---------- réglages ----------
 const AUTO_LABELS = {
   gear: 'Train (rentrer / sortir)', flaps: 'Volets', lights: 'Phares', seatbelts: 'Consignes ceinture',
   baro: 'Altimètres (STD / QNH)', spoilers: 'Spoilers', approachPhase: 'Phase d\'approche (MCDU)',
-  stepClimb: 'Paliers en mode autonome', flows: 'Procédures au sol', gsx: 'Réactions aux services GSX',
+  stepClimb: 'Paliers en mode autonome', flows: 'Procédures au sol', gsx: 'Réactions aux services GSX', atcAltitude: 'Niveaux autorisés par mon ATC (FCU)',
 };
 $('autoChecks').innerHTML = '<div class="label" style="margin-bottom:2px">LE COPILOTE AGIT TOUT SEUL POUR</div>' +
   Object.entries(AUTO_LABELS).map(([k, l]) => `<label><input type="checkbox" data-auto="${k}"> ${l}</label>`).join('');

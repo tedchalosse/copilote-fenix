@@ -181,3 +181,7 @@ main { flex: 1; overflow: auto; }
 main { background: linear-gradient(rgba(11, 35, 83, .28), rgba(11, 35, 83, .45)); }
 .card { background: rgba(255, 255, 255, .93); backdrop-filter: blur(6px); box-shadow: 0 6px 24px rgba(5, 15, 40, .25); border-color: rgba(255, 255, 255, .6); }
 .tabs { background: rgba(255, 255, 255, .95); }
+
+.msg.atc .bubble { background: #0B2353; color: #fff; border-radius: 14px 14px 14px 4px; }
+.msg.atc .bubble .fr { color: #E4EAF6; font-size: 13.5px; }
+.msg.atc .bubble .time { color: #B9C6E4; }

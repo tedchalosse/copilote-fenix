@@ -13,6 +13,7 @@ const { Copilot, CHECKLISTS } = require('./src/core/copilot');
 const { DemoFlight } = require('./src/core/demo');
 const profile = require('./src/profiles/fenix-a320.json');
 const { GSX_VARS } = require('./src/core/gsx');
+const { AtcLat } = require('./src/core/atc-lat');
 
 const MODEL_URL = 'https://ccoreilly.github.io/vosk-browser/models/vosk-model-small-en-us-0.15.tar.gz';
 
@@ -57,6 +58,7 @@ function send(channel, payload) {
 const sim = new Sim(log);
 const fenix = new FenixApi(log);
 const aircraft = new Aircraft({ profile, fenix, sim, log });
+const atcLat = new AtcLat(log);
 let copilot = null;
 let demo = null;
 let status = { sim: false, fenix: false, aircraft: null, recognized: false, demo: false };
@@ -95,8 +97,11 @@ function wireCopilot() {
     setStatus({ fenix: v });
   });
   fenix.on('screen', (side, xml) => { if (!demo) copilot.onMcduScreen(side, xml); });
+  atcLat.on('state', (st) => { if (!demo) copilot.setAtcLat(st, atcLat); });
+  atcLat.on('connection', (v) => { if (!v) copilot.setAtcLat(null, atcLat); });
   sim.start();
   fenix.start();
+  atcLat.start();
 }
 
 function startDemo() {
@@ -203,7 +208,7 @@ function createWindow() {
     send('status', status);
     send('settings', copilot.settings);
     send('checklists', CHECKLISTS.map((c) => ({ id: c.id, name: c.name, count: c.items.length })));
-    send('atc', { mode: copilot.atc, detected: copilot.beyondDetected });
+    send('atc', { mode: copilot.atc, detected: copilot.beyondDetected, atcLat: !!copilot.atcLat });
   });
   if (process.env.COPILOTE_SHOT) {
     // Outil de vérification : lance la démo puis enregistre une capture de la fenêtre.
@@ -271,6 +276,7 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   sim.stop();
   fenix.stop();
+  atcLat.stop();
   if (modelServer) modelServer.close();
 });
 
