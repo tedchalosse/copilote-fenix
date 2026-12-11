@@ -168,6 +168,20 @@ class Aircraft {
     return this.stepCounter(c.knob, c.pull);
   }
 
+  // Code transpondeur (ex. 4743) : commande standard XPNDR_SET, en BCD (un chiffre par groupe de 4 bits).
+  async setSquawk(code) {
+    const c = String(code || '').trim();
+    if (!/^[0-7]{4}$/.test(c)) { this.log(`Transpondeur : code invalide « ${c} »`); return false; }
+    const bcd = parseInt(c, 16);
+    if (this.demo) { this.demo.lv.N_FREQ_XPDR_SELECTED = Number(c); return true; }
+    try { this.sim.sendEvent('XPNDR_SET', bcd); } catch (e) { this.log('Transpondeur : ' + e.message); return false; }
+    await wait(800);
+    const shown = this.sim.readLvar('N_FREQ_XPDR_SELECTED');
+    const ok = shown === null || Number(shown) === Number(c);
+    this.log(`Geste : transpondeur ${c} ${ok ? 'OK' : `à vérifier (affiché ${shown})`}`);
+    return ok;
+  }
+
   async mcduKey(key) {
     const name = `S_CDU${this.profile.mcduSide}_KEY_${key}`;
     if (this.demo) { this.demo.mcduKey(key); return true; }

@@ -18,7 +18,7 @@ const DEFAULT_SETTINGS = {
   timeoutSec: 10,
   auto: {
     gear: true, flaps: true, lights: true, seatbelts: false, baro: true, spoilers: true,
-    approachPhase: true, stepClimb: true, flows: true, gsx: true, atcAltitude: true, apuDeparture: true,
+    approachPhase: true, stepClimb: true, flows: true, gsx: true, atcAltitude: true, apuDeparture: true, squawk: true,
   },
   transAlt: 5000,
   transLevel: 6000,
@@ -153,6 +153,22 @@ class Copilot extends EventEmitter {
             },
           });
         }
+      }
+    }
+    // code transpondeur donné par le contrôle
+    const sq = st.squawk ? String(st.squawk).padStart(4, '0') : null;
+    if (this.atcHandledSquawk === undefined) this.atcHandledSquawk = prev && prev.squawk ? String(prev.squawk).padStart(4, '0') : null;
+    if (sq && sq !== this.atcHandledSquawk) {
+      this.atcHandledSquawk = sq;
+      const shown = this.state && this.state.lv ? Number(this.state.lv.N_FREQ_XPDR_SELECTED) : NaN;
+      if (shown !== Number(sq)) {
+        this.ask('atc-squawk-' + sq, `Squawk ${spellDigits(sq)}, set?`, `Le contrôle nous donne le transpondeur ${sq}. Je l'affiche ?`, {
+          auto: a.squawk !== false, valid: () => this.atcLat && String(this.atcLat.squawk).padStart(4, '0') === sq,
+          onYes: async () => {
+            const ok = await this.ac.setSquawk(sq);
+            this.say(`Squawk ${spellDigits(sq)} set`, ok ? `Transpondeur ${sq} affiché` : `Transpondeur ${sq} : vérifie l'affichage`);
+          },
+        });
       }
     }
     // palier proposé par le contrôle : le copilote fait la demande

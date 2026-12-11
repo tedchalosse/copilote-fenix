@@ -4,7 +4,7 @@
 
 const { EventEmitter } = require('events');
 const {
-  open, Protocol, SimConnectConstants, SimConnectDataType, SimConnectPeriod, RawBuffer,
+  open, Protocol, SimConnectConstants, SimConnectDataType, SimConnectPeriod, RawBuffer, EventFlag,
 } = require('node-simconnect');
 
 // Variables standard du simulateur, dans cet ordre exact.
@@ -47,6 +47,7 @@ class Sim extends EventEmitter {
     this._retry = null;
     this._stopped = false;
     this._writeDefs = new Map();
+    this._events = new Map();
   }
 
   setLvars(names) {
@@ -115,6 +116,7 @@ class Sim extends EventEmitter {
     }
     h.addToDataDefinition(DEF_TITLE, 'TITLE', null, SimConnectDataType.STRING256);
     this._titleCounter = 0;
+    this._events = new Map(); // à refaire après chaque reconnexion
   }
 
   _request() {
@@ -160,6 +162,18 @@ class Sim extends EventEmitter {
     const buf = new RawBuffer(8);
     buf.writeFloat64(value);
     this.handle.setDataOnSimObject(def, SimConnectConstants.OBJECT_ID_USER, { buffer: buf, arrayCount: 0, tagged: false });
+  }
+
+  // Événement standard du simulateur (ex. XPNDR_SET pour le code transpondeur, en BCD).
+  sendEvent(name, value) {
+    if (!this.handle) throw new Error('simulateur non connecté');
+    let id = this._events.get(name);
+    if (id === undefined) {
+      id = 500 + this._events.size;
+      this.handle.mapClientEventToSimEvent(id, name);
+      this._events.set(name, id);
+    }
+    this.handle.transmitClientEvent(SimConnectConstants.OBJECT_ID_USER, id, value, 1, EventFlag.EVENT_FLAG_GROUPID_IS_PRIORITY);
   }
 
   readLvar(name) {
