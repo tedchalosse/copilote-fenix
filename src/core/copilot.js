@@ -32,6 +32,7 @@ const DEFAULT_SETTINGS = {
   watchMcdu: true,
   sounds: true,
   voice: { enabled: false, mode: 'key', shortcut: 'Ctrl+Alt+C' },
+  speech: { enabled: true, voice: 'fr-FR-RemyMultilingualNeural', key: '', region: 'francecentral' },
 };
 
 const FLAP_NAMES = ['0', '1', '2', '3', 'FULL'];
@@ -263,7 +264,7 @@ class Copilot extends EventEmitter {
       beacon: v('S_OH_EXT_LT_BEACON') > 0.5,
       seatbelts: v('S_OH_SIGNS') > 0.5,
       apuMaster: v('S_OH_ELEC_APU_MASTER') > 0.5,
-      apuAvail: v('I_OH_ELEC_APU_START_L') > 0.5,
+      apuAvail: v('I_OH_ELEC_APU_START_U') > 0.5,
       baroStd: qnhLight === null ? null : qnhLight < 0.5,
       qnh: v('N_FCU_EFIS1_BARO_HPA'),
       fcuAlt: v('N_FCU_ALTITUDE'),
@@ -565,13 +566,22 @@ class Copilot extends EventEmitter {
       this.mcduInfo.lastScan = Date.now();
       await this.ac.mcduKey('FPLN');
       await wait(700);
-      for (let i = 0; i < 6; i++) {
+      const need = this.phase === 'CRUISE' || this.phase === 'CLIMB' ? ['T/D'] : ['DECEL'];
+      const has = () => {
         const sc = this.mcduScreen;
-        const found = sc && mcdu.findPseudoWaypoints(sc).map((x) => x.kind);
-        const need = this.phase === 'CRUISE' || this.phase === 'CLIMB' ? ['T/D'] : ['DECEL'];
-        if (found && need.every((k) => found.includes(k))) break;
-        await this.ac.mcduKey('ARROW_UP'); // sur Airbus, la flèche "haut" fait défiler la liste vers la suite du vol
-        await wait(600);
+        const found = sc ? mcdu.findPseudoWaypoints(sc).map((x) => x.kind) : [];
+        return need.every((k) => found.includes(k));
+      };
+      // On essaie d'abord une flèche, puis l'autre si le point n'apparaît pas (sens à confirmer en vol).
+      const arrows = this.mcduArrow ? [this.mcduArrow, this.mcduArrow === 'ARROW_UP' ? 'ARROW_DOWN' : 'ARROW_UP'] : ['ARROW_UP', 'ARROW_DOWN'];
+      for (const arrow of arrows) {
+        if (has()) break;
+        if (arrow !== arrows[0]) { await this.ac.mcduKey('FPLN'); await wait(700); }
+        for (let i = 0; i < 6 && !has(); i++) {
+          await this.ac.mcduKey(arrow);
+          await wait(600);
+        }
+        if (has()) { this.mcduArrow = arrow; break; }
       }
     } finally {
       this.busy = false;
@@ -770,6 +780,9 @@ class Copilot extends EventEmitter {
     if (c === 'checked' || c === 'check') return this.checklist ? this.checklistAnswer() : this.pending ? this.answer(true) : null;
     if (c === 'no' || c === 'negative' || c === 'non' || c === 'standby') return this.pending ? this.answer(false) : null;
     if (c === 'gear up') {
+      if (!this.state || this.state.onGround) {
+        return this.warn('Unable, on ground', 'Je ne rentre pas le train au sol.');
+      }
       await this.ac.set('gear', 'up');
       this.flight.gearUpT = Date.now();
       return this.say('Gear up', 'Train rentré');

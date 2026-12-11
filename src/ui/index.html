@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' http://127.0.0.1:* blob: data:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' http://127.0.0.1:* blob: data:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob: data:">
 <title>Copilote Fenix</title>
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -187,7 +187,15 @@
       </div>
       <div class="card">
         <div class="cardhead"><span class="label">VOIX ET SONS</span></div>
-        <label class="field check"><input type="checkbox" id="sSounds"> Sons des annonces</label>
+        <label class="field check"><input type="checkbox" id="sSpeech"> Le copilote parle (voix Azure de l'ATC)</label>
+        <label class="field"><span>Voix du copilote</span><select id="sSpeechVoice"></select></label>
+        <div class="voicebox">
+          <div id="speechState">Voix : vérification…</div>
+          <label class="field" style="margin:0"><span>Clé Azure (seulement si l'ATC n'est pas installé)</span><input type="password" id="sSpeechKey" placeholder="reprise de l'ATC"></label>
+          <label class="field" style="margin:0"><span>Région Azure</span><input type="text" id="sSpeechRegion" placeholder="francecentral"></label>
+          <div class="row-btns"><button type="button" class="btn" id="speechTest">Écouter la voix</button></div>
+        </div>
+        <label class="field check" style="margin-top:12px"><input type="checkbox" id="sSounds"> Petits sons des annonces (si pas de voix)</label>
         <label class="field check"><input type="checkbox" id="sVoice"> Donner les ordres à la voix (en anglais)</label>
         <label class="field"><span>Écoute</span><select id="sVoiceMode"><option value="key">Quand j'appuie sur la touche (5 s)</option><option value="continuous">En continu</option></select></label>
         <label class="field"><span>Touche pour parler</span><input type="text" id="sShortcut" placeholder="Ctrl+Alt+C"></label>

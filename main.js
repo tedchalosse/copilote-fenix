@@ -14,6 +14,7 @@ const { DemoFlight } = require('./src/core/demo');
 const profile = require('./src/profiles/fenix-a320.json');
 const { GSX_VARS } = require('./src/core/gsx');
 const { AtcLat } = require('./src/core/atc-lat');
+const { Voice, COPILOT_VOICES, readAtcKey } = require('./src/core/voice');
 
 const MODEL_URL = 'https://ccoreilly.github.io/vosk-browser/models/vosk-model-small-en-us-0.15.tar.gz';
 
@@ -59,7 +60,35 @@ const sim = new Sim(log);
 const fenix = new FenixApi(log);
 const aircraft = new Aircraft({ profile, fenix, sim, log });
 const atcLat = new AtcLat(log);
+let voice = null;
+let speechChain = Promise.resolve();
+
+// Clé Azure : celle saisie dans le copilote, sinon celle de l'ATC installé sur ce PC.
+function applyVoiceKey() {
+  if (!voice || !copilot) return;
+  const sp = copilot.settings.speech || {};
+  if (sp.key) voice.setKey(sp.key, sp.region, 'copilote');
+  else {
+    const k = readAtcKey(app.getPath('appData'));
+    if (k) voice.setKey(k.key, k.region, 'ATC');
+    else voice.setKey('', '', '');
+  }
+  send('speech:status', speechStatus());
+}
+
+function speechStatus() {
+  return { ready: !!(voice && voice.ready), source: voice ? voice.source : '', error: voice ? voice.error : '', voices: COPILOT_VOICES };
+}
+
+function speak(text) {
+  const sp = copilot.settings.speech || {};
+  if (!sp.enabled || !voice || !voice.ready || !text) return;
+  const v = sp.voice || COPILOT_VOICES[0].id;
+  const p = voice.speak(text, v).catch((e) => { log('Voix : ' + e.message); send('speech:status', speechStatus()); return null; });
+  speechChain = speechChain.then(() => p).then((buf) => { if (buf) send('speak', { text, audio: buf.toString('base64') }); });
+}
 let copilot = null;
+let copilotSafeSettings = () => ({});
 let demo = null;
 let status = { sim: false, fenix: false, aircraft: null, recognized: false, demo: false };
 
@@ -75,10 +104,14 @@ function recognized(title) {
 
 function wireCopilot() {
   copilot = new Copilot({ aircraft, profile, settings: loadSettings(), log });
-  for (const ev of ['bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'settings', 'atc']) {
+  const safe = (s) => ({ ...s, speech: { ...(s.speech || {}), key: s.speech && s.speech.key ? '__set__' : '' } });
+  for (const ev of ['bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'atc']) {
     copilot.on(ev, (p) => send(ev, p));
   }
-  copilot.on('settings', (s) => { saveSettings(s); registerShortcut(); });
+  copilot.on('settings', (s) => send('settings', safe(s)));
+  copilotSafeSettings = () => safe(copilot.settings);
+  copilot.on('settings', (s) => { saveSettings(s); registerShortcut(); applyVoiceKey(); });
+  copilot.on('bubble', (b) => { if (b.en && b.kind !== 'atc') speak(b.en); });
 
   sim.setLvars([...profile.watch, ...Object.values(GSX_VARS)]);
   sim.on('connection', (v) => {
@@ -206,7 +239,8 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'src', 'ui', 'index.html'));
   win.webContents.on('did-finish-load', () => {
     send('status', status);
-    send('settings', copilot.settings);
+    send('settings', copilotSafeSettings());
+    send('speech:status', speechStatus());
     send('checklists', CHECKLISTS.map((c) => ({ id: c.id, name: c.name, count: c.items.length })));
     send('atc', { mode: copilot.atc, detected: copilot.beyondDetected, atcLat: !!copilot.atcLat });
   });
@@ -236,7 +270,10 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 app.whenReady().then(() => {
   openLog();
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(permission === 'media'));
+  voice = new Voice(userDir());
   wireCopilot();
+  applyVoiceKey();
+  setInterval(applyVoiceKey, 30000);
   startModelServer();
   createWindow();
   registerShortcut();
@@ -253,6 +290,16 @@ app.whenReady().then(() => {
   ipcMain.handle('demo:stop', () => stopDemo());
   ipcMain.handle('log:open', () => shell.showItemInFolder(logPath));
   ipcMain.handle('log:line', (_e, m) => log('[écran] ' + String(m).slice(0, 300)));
+  ipcMain.handle('speech:status', () => speechStatus());
+  ipcMain.handle('speech:test', async () => {
+    const sp = copilot.settings.speech || {};
+    if (!voice.ready) return { ok: false, error: 'Aucune clé Azure : ni dans l\'ATC, ni dans le copilote.' };
+    try {
+      const buf = await voice.speak('Copilot ready. Flight level three seven zero set. Gear up.', sp.voice || COPILOT_VOICES[0].id);
+      send('speak', { text: 'test', audio: buf.toString('base64') });
+      return { ok: true };
+    } catch (e) { return { ok: false, error: e.message }; }
+  });
   ipcMain.handle('voice:status', () => ({ ready: fs.existsSync(modelFile()), url: `http://127.0.0.1:${modelPort}/model.tar.gz` }));
   ipcMain.handle('voice:download', async () => {
     fs.mkdirSync(path.dirname(modelFile()), { recursive: true });

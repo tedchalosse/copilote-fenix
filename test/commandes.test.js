@@ -1,0 +1,77 @@
+'use strict';
+// Chaque ordre du copilote doit bouger la bonne commande du Fenix, avec la bonne valeur.
+const test = require('node:test');
+const assert = require('node:assert');
+const { DemoFlight } = require('../src/core/demo');
+const { Aircraft } = require('../src/core/aircraft');
+const { Copilot } = require('../src/core/copilot');
+const profile = require('../src/profiles/fenix-a320.json');
+
+function setup(air) {
+  const demo = new DemoFlight();
+  const writes = [];
+  const w = demo.write.bind(demo);
+  demo.write = (n, v) => { writes.push([n, v]); w(n, v); };
+  const ac = new Aircraft({ profile, log: () => {} }); ac.demo = demo;
+  const co = new Copilot({ aircraft: ac, profile, settings: {}, log: () => {} });
+  const said = []; co.on('bubble', (b) => said.push(b.en || b.fr));
+  co.onState({ ias: air ? 250 : 0, alt: air ? 8000 : 120, agl: air ? 7900 : 0, vs: 0, onGround: !air, gs: air ? 250 : 0, zulu: 50000, enginesRunning: 2, lv: demo.lv, slp: 1009 });
+  return { demo, co, writes, said };
+}
+
+test('ordres du pilote', { timeout: 60000 }, async () => {
+  const { demo, co, writes, said } = setup(true);
+  const lv = demo.lv;
+  const check = async (cmd, fn) => { await co.cmd(cmd); assert.ok(fn(), `ordre « ${cmd} » : ${JSON.stringify(writes.slice(-4))}`); };
+  await check('gear down', () => lv.S_MIP_GEAR === 1);
+  await check('gear up', () => lv.S_MIP_GEAR === 0);
+  for (const [c, v] of [['flaps 1', 1], ['flaps 2', 2], ['flaps 3', 3], ['flaps full', 4], ['flaps 0', 0]]) await check(c, () => lv.S_FC_FLAPS === v);
+  await check('spoilers arm', () => lv.A_FC_SPEEDBRAKE === 0);
+  await check('spoilers disarm', () => lv.A_FC_SPEEDBRAKE === 1);
+  await check('landing lights on', () => lv.S_OH_EXT_LT_LANDING_L === 2 && lv.S_OH_EXT_LT_LANDING_R === 2);
+  await check('landing lights off', () => lv.S_OH_EXT_LT_LANDING_L === 0 && lv.S_OH_EXT_LT_LANDING_R === 0);
+  await check('seatbelts off', () => lv.S_OH_SIGNS === 0);
+  await check('seatbelts on', () => lv.S_OH_SIGNS === 1);
+  await check('set standard', () => lv.I_FCU_EFIS1_QNH === 0);
+  await check('set qnh', () => lv.I_FCU_EFIS1_QNH === 1 && lv.N_FCU_EFIS1_BARO_HPA === 1009);
+  for (const [c, n] of [['autobrake low', 'LO'], ['autobrake medium', 'MED'], ['autobrake max', 'MAX']]) {
+    await check(c, () => lv[`I_MIP_AUTOBRAKE_${n}_L`] === 1);
+    const seq = writes.filter(([k]) => k === `S_MIP_AUTOBRAKE_${n}`).map(([, v]) => v);
+    assert.deepStrictEqual(seq.slice(-3), [0, 1, 0], 'appui = relâché, appuyé, relâché');
+  }
+  await check('apu off', () => lv.S_OH_ELEC_APU_MASTER === 0 && lv.S_OH_PNEUMATIC_APU_BLEED === 0);
+  await check('apu start', () => lv.S_OH_ELEC_APU_MASTER === 1 && writes.some(([k, v]) => k === 'S_OH_ELEC_APU_START' && v === 1));
+  await check('line up flow', () => lv.S_OH_EXT_LT_STROBE === 2 && lv.S_OH_EXT_LT_NOSE === 2 && lv.S_OH_EXT_LT_RWY_TURNOFF === 1);
+  await check('after landing flow', () => lv.S_FC_FLAPS === 0 && lv.S_OH_EXT_LT_STROBE === 1 && lv.S_OH_EXT_LT_NOSE === 1);
+  await check('shutdown flow', () => lv.S_OH_SIGNS === 0 && lv.S_OH_EXT_LT_BEACON === 0 && lv.S_OH_EXT_LT_STROBE === 0);
+  // FCU : de 36000 à 7000 ft, puis montée tirée
+  await co.ac.setFcuAltitude(7000); assert.strictEqual(lv.N_FCU_ALTITUDE, 7000);
+  await co.ac.setFcuAltitude(12300); assert.strictEqual(lv.N_FCU_ALTITUDE, 12300);
+  assert.ok(!said.some((x) => /pas pu|non compris/.test(x)), said.join('\n'));
+});
+
+test('pas de train rentré au sol', async () => {
+  const { demo, co, said } = setup(false);
+  await co.cmd('gear up');
+  assert.strictEqual(demo.lv.S_MIP_GEAR, 1);
+  assert.ok(said.some((x) => /au sol|on ground/i.test(x)));
+});
+
+test('MCDU : trouve le T/D même si la flèche défile dans l\'autre sens', { timeout: 30000 }, async () => {
+  const { demo, co } = setup(true);
+  demo.arrowsReversed = true;
+  demo.tdNeedsScroll = true;
+  demo.td = demo.zulu + 600; demo.sc = null;
+  const pressed = [];
+  co.phase = 'CRUISE';
+  demo.on('screen', (side, xml) => co.onMcduScreen(side, xml));
+  // on part du bas de la liste : la bonne flèche est l'autre
+  const realKey = demo.mcduKey.bind(demo);
+  demo.mcduKey = (k) => { pressed.push(k); realKey(k); };
+  co.busy = false; co.mcduInfo.lastScan = Date.now();
+  await co._scanFlightPlan();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(co.mcduInfo.td, 'T/D trouvé');
+  assert.ok(pressed.includes('ARROW_DOWN'), 'l\'autre flèche a été essayée : ' + pressed.join(' '));
+  assert.strictEqual(co.mcduArrow, 'ARROW_DOWN', 'le bon sens est retenu');
+});

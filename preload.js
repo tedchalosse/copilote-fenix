@@ -1,7 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
-const channels = ['status', 'bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'checklists', 'settings', 'atc', 'voice:progress', 'voice:ptt'];
+const channels = ['status', 'bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'checklists', 'settings', 'atc', 'voice:progress', 'voice:ptt', 'speak', 'speech:status'];
 
 contextBridge.exposeInMainWorld('copilote', {
   on(channel, fn) {
@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('copilote', {
   openLog: () => ipcRenderer.invoke('log:open'),
   logLine: (m) => ipcRenderer.invoke('log:line', m),
   voiceStatus: () => ipcRenderer.invoke('voice:status'),
+  speechStatus: () => ipcRenderer.invoke('speech:status'),
+  speechTest: () => ipcRenderer.invoke('speech:test'),
   voiceDownload: () => ipcRenderer.invoke('voice:download'),
   voiceChoose: () => ipcRenderer.invoke('voice:choose'),
 });

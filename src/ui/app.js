@@ -49,7 +49,8 @@ function addBubble(b, mine = false) {
   feed.appendChild(el);
   while (feed.children.length > 120) feed.removeChild(feed.firstChild);
   feed.scrollTop = feed.scrollHeight;
-  if (!mine && settings && settings.sounds) window.CopiloteSounds.play(b.kind);
+  const voiced = b.en && b.kind !== 'atc' && settings && settings.speech && settings.speech.enabled && speechReady;
+  if (!mine && !voiced && settings && settings.sounds) window.CopiloteSounds.play(b.kind);
 }
 
 // ---------- question en attente ----------
@@ -205,6 +206,15 @@ function fillSettings(s) {
   $('sToFlaps').value = s.takeoffFlaps; $('sLdgFlaps').value = s.landingFlaps; $('sAb').value = s.autobrakeLanding;
   $('sApprNm').value = s.approachPhaseNm; $('sF').value = s.fSpeed; $('sS').value = s.sSpeed;
   $('sSounds').checked = !!s.sounds;
+  const sp = s.speech || {};
+  $('sSpeech').checked = !!sp.enabled;
+  if (speechVoices.length && $('sSpeechVoice').options.length !== speechVoices.length) {
+    $('sSpeechVoice').innerHTML = speechVoices.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
+  }
+  $('sSpeechVoice').value = sp.voice || '';
+  $('sSpeechKey').value = '';
+  $('sSpeechKey').placeholder = sp.key === '__set__' ? 'clé du copilote enregistrée' : 'reprise de l\'ATC';
+  $('sSpeechRegion').value = sp.region || '';
   $('sVoice').checked = !!s.voice.enabled;
   $('sVoiceMode').value = s.voice.mode;
   $('sShortcut').value = s.voice.shortcut;
@@ -225,6 +235,44 @@ $('sApu').addEventListener('change', (e) => upd({ apuAfterLanding: e.target.chec
 [['sToFlaps', 'takeoffFlaps'], ['sLdgFlaps', 'landingFlaps'], ['sAb', 'autobrakeLanding']].forEach(([id, key]) =>
   $(id).addEventListener('change', (e) => upd({ [key]: e.target.value })));
 $('sSounds').addEventListener('change', (e) => upd({ sounds: e.target.checked }));
+$('sSpeech').addEventListener('change', (e) => upd({ speech: { enabled: e.target.checked } }));
+$('sSpeechVoice').addEventListener('change', (e) => upd({ speech: { voice: e.target.value } }));
+$('sSpeechKey').addEventListener('change', (e) => upd({ speech: { key: e.target.value.trim() } }));
+$('sSpeechRegion').addEventListener('change', (e) => upd({ speech: { region: e.target.value.trim() || 'francecentral' } }));
+$('speechTest').addEventListener('click', async () => {
+  const r = await api.speechTest();
+  if (!r.ok) $('speechState').textContent = r.error;
+});
+
+// ---------- voix du copilote (Azure) ----------
+let speechReady = false;
+let speechVoices = [];
+const speechQueue = [];
+let speechPlaying = false;
+function playNext() {
+  if (speechPlaying || !speechQueue.length) return;
+  speechPlaying = true;
+  const a = new Audio('data:audio/mpeg;base64,' + speechQueue.shift());
+  const done = () => { speechPlaying = false; playNext(); };
+  a.onended = done; a.onerror = done;
+  a.play().catch(done);
+}
+api.on('speak', (m) => {
+  if (speechQueue.length > 4) speechQueue.splice(0, speechQueue.length - 2); // ne pas accumuler du retard
+  speechQueue.push(m.audio); playNext();
+});
+function showSpeech(st) {
+  speechReady = !!st.ready;
+  if (st.voices && st.voices.length && !speechVoices.length) {
+    speechVoices = st.voices;
+    $('sSpeechVoice').innerHTML = speechVoices.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
+    if (settings && settings.speech) $('sSpeechVoice').value = settings.speech.voice;
+  }
+  $('speechState').textContent = st.error ? st.error : st.ready
+    ? (st.source === 'ATC' ? 'Voix prête : clé Azure reprise de ton ATC.' : 'Voix prête : clé Azure du copilote.')
+    : 'Pas de clé Azure : ni dans l\'ATC installé, ni ici. Le copilote reste en bulles.';
+}
+api.on('speech:status', showSpeech);
 $('sVoice').addEventListener('change', (e) => upd({ voice: { enabled: e.target.checked } }));
 $('sVoiceMode').addEventListener('change', (e) => upd({ voice: { mode: e.target.value } }));
 $('sShortcut').addEventListener('change', (e) => upd({ voice: { shortcut: e.target.value.trim() } }));

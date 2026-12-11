@@ -19,14 +19,16 @@ class Aircraft {
     return c;
   }
 
+  // Interrupteurs du Fenix : écriture de la variable L: par SimConnect (méthode éprouvée),
+  // sinon par l'interface du Fenix.
   async write(lvar, value) {
     if (this.demo) { this.demo.write(lvar, value); return true; }
     try {
-      await this.fenix.writeInt(lvar, value);
+      this.sim.writeLvar(lvar, value);
       return true;
     } catch (e) {
       try {
-        this.sim.writeLvar(lvar, value);
+        await this.fenix.writeInt(lvar, value);
         return true;
       } catch (e2) {
         this.log(`Échec écriture ${lvar}=${value} (${e.message} / ${e2.message})`);
@@ -58,10 +60,13 @@ class Aircraft {
     return ok;
   }
 
+  // Bouton-poussoir : relâché, puis appuyé 200 ms, puis relâché (sinon le Fenix ne voit pas l'appui).
   async pulse(key) {
     const c = this.ctl(key);
+    await this.write(c.lvar, 0);
+    await wait(200);
     const ok = await this.write(c.lvar, 1);
-    await wait(150);
+    await wait(200);
     await this.write(c.lvar, 0);
     this.log(`Geste : ${key} (appui) ${ok ? 'OK' : 'ÉCHEC'}`);
     return ok;
@@ -166,11 +171,17 @@ class Aircraft {
   async mcduKey(key) {
     const name = `S_CDU${this.profile.mcduSide}_KEY_${key}`;
     if (this.demo) { this.demo.mcduKey(key); return true; }
-    const ok = await this.write(name, 1);
-    await wait(80);
-    await this.write(name, 0);
-    await wait(120);
-    return ok;
+    // touches du MCDU : par l'interface du Fenix (comme les logiciels qui pilotent déjà son MCDU)
+    try {
+      await this.fenix.writeInt(name, 1);
+      await wait(60);
+      await this.fenix.writeInt(name, 0);
+      await wait(150);
+      return true;
+    } catch (e) {
+      this.log(`MCDU : touche ${key} non envoyée (${e.message})`);
+      return false;
+    }
   }
 }
 

@@ -22,7 +22,7 @@ class DemoFlight extends EventEmitter {
     this.lv = {
       S_MIP_GEAR: 1, S_FC_FLAPS: 0, A_FC_SPEEDBRAKE: 1, S_OH_EXT_LT_LANDING_L: 0, S_OH_EXT_LT_LANDING_R: 0,
       S_OH_EXT_LT_NOSE: 0, S_OH_EXT_LT_RWY_TURNOFF: 0, S_OH_EXT_LT_STROBE: 0, S_OH_EXT_LT_BEACON: 1,
-      S_OH_SIGNS: 1, S_OH_ELEC_APU_MASTER: 1, S_OH_PNEUMATIC_APU_BLEED: 1, I_OH_ELEC_APU_START_L: 1,
+      S_OH_SIGNS: 1, S_OH_ELEC_APU_MASTER: 1, S_OH_PNEUMATIC_APU_BLEED: 1, I_OH_ELEC_APU_START_U: 1,
       S_FCU_EFIS1_BARO_STD: 0, I_FCU_EFIS1_QNH: 1, N_FCU_EFIS1_BARO_HPA: 1018, N_FCU_ALTITUDE: 36000,
       S_FCU_ALTITUDE_SCALE: 0, I_MIP_AUTOBRAKE_LO_L: 0, I_MIP_AUTOBRAKE_MED_L: 0, I_MIP_AUTOBRAKE_MAX_L: 0,
       N_MISC_PERF_TO_V1: 142, N_MISC_PERF_TO_VR: 146, N_MISC_PERF_TO_V2: 151,
@@ -64,14 +64,15 @@ class DemoFlight extends EventEmitter {
     if (name === 'S_MIP_AUTOBRAKE_LO' && value) { this.lv.I_MIP_AUTOBRAKE_LO_L = 1; this.lv.I_MIP_AUTOBRAKE_MED_L = 0; this.lv.I_MIP_AUTOBRAKE_MAX_L = 0; }
     if (name === 'S_MIP_AUTOBRAKE_MED' && value) { this.lv.I_MIP_AUTOBRAKE_LO_L = 0; this.lv.I_MIP_AUTOBRAKE_MED_L = 1; this.lv.I_MIP_AUTOBRAKE_MAX_L = 0; }
     if (name === 'S_MIP_AUTOBRAKE_MAX' && value) { this.lv.I_MIP_AUTOBRAKE_LO_L = 0; this.lv.I_MIP_AUTOBRAKE_MED_L = 0; this.lv.I_MIP_AUTOBRAKE_MAX_L = 1; }
-    if (name === 'S_OH_ELEC_APU_MASTER') this.lv.I_OH_ELEC_APU_START_L = value ? this.lv.I_OH_ELEC_APU_START_L : 0;
-    if (name === 'S_OH_ELEC_APU_START' && value) setTimeout(() => { this.lv.I_OH_ELEC_APU_START_L = 1; }, 4000);
+    if (name === 'S_OH_ELEC_APU_MASTER') this.lv.I_OH_ELEC_APU_START_U = value ? this.lv.I_OH_ELEC_APU_START_U : 0;
+    if (name === 'S_OH_ELEC_APU_START' && value) setTimeout(() => { this.lv.I_OH_ELEC_APU_START_U = 1; }, 4000);
     this.lv[name] = value;
   }
 
   read(name) { return name in this.lv ? this.lv[name] : null; }
 
   mcduKey(key) {
+    if (this.arrowsReversed && /^ARROW_(UP|DOWN)$/.test(key)) key = key === 'ARROW_UP' ? 'ARROW_DOWN' : 'ARROW_UP';
     if (key === 'FPLN') { this.page = 'FPLN'; this.scroll = 0; }
     else if (key === 'PERF') this.page = 'PERF';
     else if (key === 'ARROW_UP' && this.page === 'FPLN') this.scroll = Math.min(this.scroll + 1, 6);
@@ -92,7 +93,7 @@ class DemoFlight extends EventEmitter {
       rows.push(['ATN', this.zulu + 300, '330/FL340']);
       if (this.sc) rows.push(['(S/C)', this.sc.time, '.78/FL340']);
       rows.push(['DJL', this.zulu + 900, '.78/FL360']);
-      if (this.td) rows.push(['(T/D)', this.td, '.78/FL360']);
+      if (this.td && !(this.tdNeedsScroll && this.scroll < 1)) rows.push(['(T/D)', this.td, '.78/FL360']);
       rows.push(['MTL', (this.td || this.zulu) + 600, '300/FL250']);
       rows.push(['GIPNO', (this.td || this.zulu) + 1000, '280/FL140']);
       if (this.decel) rows.push(['(DECEL)', this.decel, '250/ 6000']);
