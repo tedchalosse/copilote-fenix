@@ -75,3 +75,50 @@ test('MCDU : trouve le T/D même si la flèche défile dans l\'autre sens', { ti
   assert.ok(pressed.includes('ARROW_DOWN'), 'l\'autre flèche a été essayée : ' + pressed.join(' '));
   assert.strictEqual(co.mcduArrow, 'ARROW_DOWN', 'le bon sens est retenu');
 });
+
+test('ceinture : jamais pendant le plein, allumée au repoussage', async () => {
+  const { demo, co } = setup(false);
+  co.settings.auto.seatbelts = true;
+  demo.lv.S_OH_SIGNS = 0;
+  const st = (gsx) => co.onState({ ias: 0, alt: 120, agl: 0, vs: 0, onGround: true, gs: 0, zulu: 50000, enginesRunning: 0, lv: { ...demo.lv, FSDT_GSX_COUATL_STARTED: 1, ...gsx } });
+  st({ FSDT_GSX_REFUELING_STATE: 5, FSDT_GSX_DEPARTURE_STATE: 1 });
+  st({ FSDT_GSX_REFUELING_STATE: 6, FSDT_GSX_DEPARTURE_STATE: 1 });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.strictEqual(demo.lv.S_OH_SIGNS, 0, 'fin du plein : la ceinture reste éteinte');
+  st({ FSDT_GSX_REFUELING_STATE: 6, FSDT_GSX_DEPARTURE_STATE: 4 });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.strictEqual(demo.lv.S_OH_SIGNS, 1, 'repoussage demandé : ceinture allumée');
+  assert.strictEqual(demo.lv.S_OH_EXT_LT_BEACON, 1);
+});
+
+test('ceinture : case décochée, le copilote demande avant d\'allumer', async () => {
+  const { demo, co } = setup(false);
+  co.settings.auto.seatbelts = false;
+  demo.lv.S_OH_SIGNS = 0;
+  const askedAll = []; co.on('pending', (p) => { if (p) askedAll.push(p); });
+  co.onState({ ias: 0, alt: 120, agl: 0, vs: 0, onGround: true, gs: 0, zulu: 50000, enginesRunning: 0, lv: { ...demo.lv, FSDT_GSX_COUATL_STARTED: 1, FSDT_GSX_REFUELING_STATE: 6, FSDT_GSX_DEPARTURE_STATE: 1 } });
+  co.onState({ ias: 0, alt: 120, agl: 0, vs: 0, onGround: true, gs: 0, zulu: 50000, enginesRunning: 0, lv: { ...demo.lv, FSDT_GSX_COUATL_STARTED: 1, FSDT_GSX_REFUELING_STATE: 6, FSDT_GSX_DEPARTURE_STATE: 4 } });
+  co.settings.auto.apuDeparture = false;
+  await new Promise((r) => setTimeout(r, 50));
+  co.answer(false); // APU : non
+  await new Promise((r) => setTimeout(r, 900));
+  const asked = askedAll.find((p) => /Seat belts on/.test(p.en));
+  assert.ok(asked && !asked.auto, 'question posée, sans action automatique');
+  assert.strictEqual(demo.lv.S_OH_SIGNS, 0);
+  co.answer(true);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.strictEqual(demo.lv.S_OH_SIGNS, 1);
+});
+
+test('APU démarré à la fin de l\'embarquement, puis APU bleed', { timeout: 30000 }, async () => {
+  const { demo, co, said } = setup(false);
+  demo.lv.S_OH_ELEC_APU_MASTER = 0; demo.lv.I_OH_ELEC_APU_START_U = 0; demo.lv.S_OH_PNEUMATIC_APU_BLEED = 0;
+  co.settings.timeoutSec = 3;
+  const st = (b) => co.onState({ ias: 0, alt: 120, agl: 0, vs: 0, onGround: true, gs: 0, zulu: 50000, enginesRunning: 0, lv: { ...demo.lv, FSDT_GSX_COUATL_STARTED: 1, FSDT_GSX_BOARDING_STATE: b } });
+  st(5); st(6);
+  const timer = setInterval(() => st(6), 250);
+  await new Promise((r) => setTimeout(r, 14000)); // 3 s de question + démarrage (4 s en démo)
+  clearInterval(timer);
+  assert.strictEqual(demo.lv.S_OH_ELEC_APU_MASTER, 1, 'APU master');
+  assert.strictEqual(demo.lv.S_OH_PNEUMATIC_APU_BLEED, 1, 'APU bleed ouvert : ' + said.join(' / '));
+});

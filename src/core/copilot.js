@@ -18,7 +18,7 @@ const DEFAULT_SETTINGS = {
   timeoutSec: 10,
   auto: {
     gear: true, flaps: true, lights: true, seatbelts: false, baro: true, spoilers: true,
-    approachPhase: true, stepClimb: true, flows: true, gsx: true, atcAltitude: true,
+    approachPhase: true, stepClimb: true, flows: true, gsx: true, atcAltitude: true, apuDeparture: true,
   },
   transAlt: 5000,
   transLevel: 6000,
@@ -112,49 +112,61 @@ class Copilot extends EventEmitter {
     if (st && this.atc === 'atclat' && !this.paused) this._atcLatLogic(prev, st);
   }
 
+  // Durée estimée d'un message du contrôleur (voix Azure : environ 14 caractères par seconde).
+  static speechMs(text) { return 1000 + String(text || '').length * 70; }
+
   _atcLatLogic(prev, st) {
     const a = this.settings.auto;
-    // message du contrôle : on l'affiche dans le fil
+    // message du contrôle : on l'affiche, et on attend qu'il ait fini de parler avant d'agir
     const last = st.lastAtc;
     if (last && (!prev || !prev.lastAtc || prev.lastAtc.at !== last.at || prev.lastAtc.text !== last.text)) {
       this.emit('bubble', { en: null, fr: `${last.station} : ${last.text}`, kind: 'atc', t: Date.now() });
+      this.atcBusyUntil = Date.now() + Copilot.speechMs(last.text) / this.timeScale + this.reactionMs();
     }
-    // niveau / altitude autorisés
+    if (Date.now() < (this.atcBusyUntil || 0)) return;
+    // niveau / altitude autorisés (on retient ce qui a déjà été traité)
     const ft = Number(st.clearedFt);
-    const before = prev ? Number(prev.clearedFt) : NaN;
+    if (this.atcHandledFt === undefined) this.atcHandledFt = prev ? Number(prev.clearedFt) : NaN;
     const already = Number.isFinite(this.view.fcuAlt) && Math.abs(this.view.fcuAlt - ft) < 50;
-    if (Number.isFinite(ft) && ft > 0 && ft !== before && this.state && !already) {
-      const lvl = ft >= 10000 && ft % 1000 === 0 && ft >= (this.settings.transAlt || 5000) + 1000 ? flText(ft) : `${spellDigits(ft)} feet`;
-      const fr = ft >= 10000 ? `FL${Math.round(ft / 100)}` : `${ft} ft`;
-      if (this.state.onGround) {
-        this.ask('atc-alt-' + ft, `Initial climb ${lvl}, set?`, `Le contrôle nous donne ${fr} en montée initiale. Je l'affiche au FCU ?`, {
-          auto: a.atcAltitude !== false, valid: () => this.atcLat && Number(this.atcLat.clearedFt) === ft,
-          onYes: async () => {
-            const ok = await this.ac.setFcuAltitude(ft);
-            this.say(`${lvl} set`, ok ? `${fr} affiché au FCU` : 'Je n\'ai pas pu afficher l\'altitude : vérifie le FCU');
-          },
-        });
-      } else {
-        const up = ft > (this.state.alt || 0);
-        this.ask('atc-alt-' + ft, `${up ? 'Climb' : 'Descend'} ${lvl}, set?`, `Le contrôle nous autorise ${fr}. Je l'affiche et j'engage la ${up ? 'montée' : 'descente'} ?`, {
-          auto: a.atcAltitude !== false, valid: () => this.atcLat && Number(this.atcLat.clearedFt) === ft,
-          onYes: async () => {
-            const ok = await this.ac.setFcuAltitude(ft);
-            if (ok) await this.ac.pullAltitude();
-            this.say(`${lvl} set`, ok ? `${fr} affiché, ${up ? 'montée' : 'descente'} engagée` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
-          },
-        });
+    if (Number.isFinite(ft) && ft > 0 && ft !== this.atcHandledFt && this.state) {
+      this.atcHandledFt = ft;
+      if (!already) {
+        const lvl = ft >= 10000 && ft % 1000 === 0 && ft >= (this.settings.transAlt || 5000) + 1000 ? flText(ft) : `${spellDigits(ft)} feet`;
+        const fr = ft >= 10000 ? `FL${Math.round(ft / 100)}` : `${ft} ft`;
+        if (this.state.onGround) {
+          this.ask('atc-alt-' + ft, `Initial climb ${lvl}, set?`, `Le contrôle nous donne ${fr} en montée initiale. Je l'affiche au FCU ?`, {
+            auto: a.atcAltitude !== false, valid: () => this.atcLat && Number(this.atcLat.clearedFt) === ft,
+            onYes: async () => {
+              const ok = await this.ac.setFcuAltitude(ft);
+              this.say(`${lvl} set`, ok ? `${fr} affiché au FCU` : 'Je n\'ai pas pu afficher l\'altitude : vérifie le FCU');
+            },
+          });
+        } else {
+          const up = ft > (this.state.alt || 0);
+          this.ask('atc-alt-' + ft, `${up ? 'Climb' : 'Descend'} ${lvl}, set?`, `Le contrôle nous autorise ${fr}. Je l'affiche et j'engage la ${up ? 'montée' : 'descente'} ?`, {
+            auto: a.atcAltitude !== false, valid: () => this.atcLat && Number(this.atcLat.clearedFt) === ft,
+            onYes: async () => {
+              const ok = await this.ac.setFcuAltitude(ft);
+              if (ok) await this.ac.pullAltitude();
+              this.say(`${lvl} set`, ok ? `${fr} affiché, ${up ? 'montée' : 'descente'} engagée` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
+            },
+          });
+        }
       }
     }
     // palier proposé par le contrôle : le copilote fait la demande
     const so = st.stepOffer;
-    if (so && so.fl && (!prev || !prev.stepOffer || prev.stepOffer.fl !== so.fl)) {
+    if (so && so.fl && this.atcHandledStep !== so.fl) {
+      this.atcHandledStep = so.fl;
       this.ask('atc-step-' + so.fl, `Request flight level ${spellDigits(so.fl)}?`, `Le contrôle propose le palier FL${so.fl}. Je fais la demande ?`, {
         auto: a.stepClimb, valid: () => this.atcLat && this.atcLat.stepOffer && this.atcLat.stepOffer.fl === so.fl,
         onYes: () => this.requestAtc('level', so.fl),
       });
     }
   }
+
+  // petit temps de réaction humain avant d'agir (1,5 à 3 s)
+  reactionMs() { return (1500 + Math.random() * 1500) / this.timeScale; }
 
   async requestAtc(kind, fl) {
     if (!this.atcLink) return false;
@@ -265,6 +277,7 @@ class Copilot extends EventEmitter {
       seatbelts: v('S_OH_SIGNS') > 0.5,
       apuMaster: v('S_OH_ELEC_APU_MASTER') > 0.5,
       apuAvail: v('I_OH_ELEC_APU_START_U') > 0.5,
+      apuBleed: v('S_OH_PNEUMATIC_APU_BLEED') > 0.5,
       baroStd: qnhLight === null ? null : qnhLight < 0.5,
       qnh: v('N_FCU_EFIS1_BARO_HPA'),
       fcuAlt: v('N_FCU_ALTITUDE'),
@@ -288,6 +301,11 @@ class Copilot extends EventEmitter {
     this._updatePhase(s);
     if (!this.paused) this._phaseLogic(s);
     if (!this.paused) this._gsxLogic(prevGsx, this.gsx, s);
+    if (!this.paused && this.flight.apuWantBleed && this.view.apuAvail && s.onGround) {
+      this.flight.apuWantBleed = false;
+      if (!this.view.apuBleed) this.ac.set('apuBleed', 'on').then(() => this.say('APU available, APU bleed on', 'APU disponible, APU bleed ouvert'));
+      else this.say('APU available', 'APU disponible');
+    }
     if (this.pending && this.pending.valid && !this.pending.valid()) this._cancelPending();
     if (!this._lastMcduEmit || Date.now() - this._lastMcduEmit > 1000) {
       this._lastMcduEmit = Date.now();
@@ -328,6 +346,7 @@ class Copilot extends EventEmitter {
     const n1 = ((s.n1_1 || 0) + (s.n1_2 || 0)) / 2;
     switch (p) {
       case 'PARKED':
+        if (s.onGround && s.enginesRunning > 0 && this.prev && this.prev.enginesRunning === 0 && !this.flight.beforePushDone) this.beforePushback('Mise en route');
         if (s.onGround && s.enginesRunning > 0 && s.gs > 3 && !this._gsxPushing()) this._setPhase('TAXI_OUT');
         if (!s.onGround) this._setPhase('CLIMB');
         break;
@@ -391,7 +410,7 @@ class Copilot extends EventEmitter {
     if (p === 'TAXI_IN' && a.flows) {
       this.ask('after-landing-flow', 'After landing flow?', 'Je fais la procédure après atterrissage ?', { onYes: () => this.flowAfterLanding() });
     }
-    if (p === 'PARKED') this.flight.taxiFlowDone = false;
+    if (p === 'PARKED') { this.flight.taxiFlowDone = false; this.flight.beforePushDone = false; this.flight.apuDepDone = false; }
     if (p === 'PARKED' && old === 'TAXI_IN' && a.flows) {
       this.ask('shutdown-flow', 'Shutdown flow?', 'Je fais la procédure d\'arrêt (seat belts, beacon, phares) ?', { onYes: () => this.flowShutdown() });
     }
@@ -694,16 +713,13 @@ class Copilot extends EventEmitter {
     if (went('boarding', 5)) this.info('GSX : embarquement en cours.');
     if (went('boarding', 6)) {
       this.say('Boarding complete', 'GSX : embarquement terminé');
+      this.departureApu();
       this.ask('gsx-before-start', 'Before start checklist?', 'On fait la checklist « Before start » ?', {
         auto: false, valid: () => this.phase === 'PARKED', onYes: () => this.startChecklist('before-start'),
       });
     }
     if (went('departure', 4, 5) && !(prev.departure === 4 || prev.departure === 5)) {
-      if (!this.view.beacon && a.lights) {
-        this.ac.set('beacon', 'on').then(() => this.say('Pushback requested, beacon on', 'GSX : repoussage demandé, beacon allumé'));
-      } else {
-        this.say('Pushback requested', 'GSX : repoussage demandé');
-      }
+      this.beforePushback('GSX : repoussage demandé');
       this.info('GSX te demandera de relâcher le frein de parking quand le tracteur sera prêt.');
     }
     if (went('departure', 6)) {
@@ -724,9 +740,44 @@ class Copilot extends EventEmitter {
     }
   }
 
+  // Avant le repoussage ou la mise en route : consignes ceinture et beacon allumés (portes fermées).
+  // Jamais pendant le plein : avec des passagers à bord, la ceinture reste éteinte tant que l'avitaillement dure.
+  // Au départ : APU démarré avant la mise en route (fin d'embarquement ou repoussage), puis APU bleed.
+  departureApu() {
+    if (this.flight.apuDepDone || !this.state || !this.state.onGround || this.state.enginesRunning > 0) return;
+    this.flight.apuDepDone = true;
+    if (this.view.apuAvail || this.view.apuMaster) { this.flight.apuWantBleed = true; return; }
+    this.ask('apu-dep', 'APU start?', 'Je démarre l\'APU pour la mise en route ?', {
+      auto: this.settings.auto.apuDeparture, valid: () => this.state && this.state.onGround && !this.view.apuAvail,
+      onYes: async () => { this.flight.apuWantBleed = true; await this.cmd('apu start'); },
+    });
+  }
+
+  async beforePushback(why) {
+    this.departureApu();
+    if (this.flight.beforePushDone) return;
+    this.flight.beforePushDone = true;
+    const done = [];
+    if (this.gsx && (this.gsx.refueling === 4 || this.gsx.refueling === 5)) {
+      this.info(`${why}. L'avitaillement n'est pas fini : je laisse la ceinture éteinte pour l'instant.`);
+    } else if (!this.view.seatbelts) {
+      if (this.settings.auto.seatbelts) { await this.ac.set('seatbelts', 'on'); done.push('seat belts on'); }
+      else {
+        // case « Consignes ceinture » décochée : il demande au lieu de le faire tout seul
+        this.ask('belts-on-ground', 'Seat belts on?', 'J\'allume les consignes ceinture avant le départ ?', {
+          auto: false, valid: () => !this.view.seatbelts && this.state && this.state.onGround, onYes: () => this.cmd('seatbelts on'),
+        });
+      }
+    }
+    if (!this.view.beacon && this.settings.auto.lights) { await this.ac.set('beacon', 'on'); done.push('beacon on'); }
+    const en = done.length ? done.join(', ') : 'checked';
+    this.say(`${why.startsWith('GSX') ? 'Pushback requested, ' : 'Before start, '}${en}`, `${why}${done.length ? ' : ' + done.map((d) => d === 'seat belts on' ? 'ceinture allumée' : 'beacon allumé').join(', ') : ''}`);
+  }
+
   // ---------- procédures (flows) ----------
   async flowTaxi() {
     const s = this.settings;
+    if (!this.view.seatbelts) await this.ac.set('seatbelts', 'on');
     await this.ac.set('flaps', s.takeoffFlaps);
     await this.ac.set('spoilers', 'armed');
     await this.ac.pulse('autobrakeMax');

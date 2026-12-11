@@ -9,7 +9,7 @@ const { Aircraft } = require('../src/core/aircraft');
 const { DemoFlight } = require('../src/core/demo');
 const profile = require('../src/profiles/fenix-a320.json');
 
-test('suit le niveau autorisé et demande le palier', { timeout: 30000 }, async () => {
+test('suit le niveau autorisé et demande le palier', { timeout: 60000 }, async () => {
   const atc = { app: 'ATC', phase: 'cruise', clearedFt: 35000, stepOffer: null, lastAtc: null };
   const demandes = [];
   const srv = http.createServer((req, res) => {
@@ -33,7 +33,7 @@ test('suit le niveau autorisé et demande le palier', { timeout: 30000 }, async 
     await new Promise((r) => setTimeout(r, 1500));
     assert.strictEqual(co.atc, 'atclat');
     atc.stepOffer = { fix: 'MTL', fl: 370 };
-    await new Promise((r) => setTimeout(r, 11000));
+    await new Promise((r) => setTimeout(r, 22000));
     assert.deepStrictEqual(demandes, [{ kind: 'level', fl: 370 }]);
     assert.strictEqual(demo.lv.N_FCU_ALTITUDE, 37000);
   } finally {
