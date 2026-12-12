@@ -761,7 +761,10 @@ class Copilot extends EventEmitter {
     if ((this.phase === 'DESCENT' || this.phase === 'APPROACH') && !this.flight.apprActivated && !this.flight.apprActivating) {
       const nmDecel = info.decel ? info.decel.nm : null;
       const near = (nmDecel !== null && nmDecel <= this.settings.approachPhaseNm) || (s.agl < 6000 && this.phase === 'APPROACH');
-      if (near) {
+      if (near && a.approachPhase === false) {
+        // case décochée : il n'y touche pas, il te le rappelle une seule fois (comme un PM)
+        this.once('appr-remind', () => this.say('Decel, approach phase', 'Point de décélération : pense à activer la phase d\'approche (je n\'y touche pas).'));
+      } else if (near) {
         this.ask('appr-phase', 'Activate approach phase?', 'J\'active la phase d\'approche sur le MCDU ?', { auto: a.approachPhase, valid: () => !this.flight.apprActivated && !s.onGround, onYes: () => this.activateApproachPhase() });
       }
     }
