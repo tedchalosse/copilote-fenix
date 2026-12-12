@@ -459,8 +459,10 @@ class Copilot extends EventEmitter {
   _onPhaseEnter(p, old) {
     const a = this.settings.auto;
     if (p === 'TAXI_OUT' && old === 'PARKED') {
+      // on garde ce qui concerne le départ (repoussage GSX, QNH du départ, after start flow)
+      const keep = ['taxiFlowDone', 'pushSeen', 'pushEnded', 'depBaro', 'beforePushDone', 'apuDepDone'];
       const taxiFlowDone = !!this.flight.taxiFlowDone;
-      this.flight = { taxiFlowDone };
+      this.flight = Object.fromEntries(keep.filter((k) => k in this.flight).map((k) => [k, this.flight[k]]));
       this.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
       if (a.flows && !taxiFlowDone) this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (volets, spoilers, autobrake MAX, phare de roulage) ?', { onYes: () => this.flowTaxi() });
     }
@@ -862,7 +864,8 @@ class Copilot extends EventEmitter {
     }
     // Fin du repoussage : GSX passe en « terminé » (6), OU le service quitte « demandé / en cours »
     // pour un autre état, OU le tracteur se détache (statut de repoussage qui revient à 0).
-    const pushing = (x) => x.departure === 4 || x.departure === 5 || x.departure === 7 || x.pushStatus > 0;
+    // statut du tracteur : 1 à 9 = demande, attelage, poussée ; 10 et 11 = tracteur détaché qui s'en va (on peut rouler)
+    const pushing = (x) => x.departure === 4 || x.departure === 5 || x.departure === 7 || (x.pushStatus > 0 && x.pushStatus < 10);
     if (pushing(g)) this.flight.pushSeen = true;
     if (this.flight.pushSeen && !this.flight.pushEnded && !pushing(g) && (pushing(prev) || went('departure', 6))) {
       this.flight.pushEnded = true;
