@@ -23,7 +23,7 @@ class DemoFlight extends EventEmitter {
       S_MIP_GEAR: 1, S_FC_FLAPS: 0, A_FC_SPEEDBRAKE: 1, S_OH_EXT_LT_LANDING_L: 0, S_OH_EXT_LT_LANDING_R: 0,
       S_OH_EXT_LT_NOSE: 0, S_OH_EXT_LT_RWY_TURNOFF: 0, S_OH_EXT_LT_STROBE: 0, S_OH_EXT_LT_BEACON: 1,
       S_OH_SIGNS: 0, S_OH_ELEC_APU_MASTER: 0, S_OH_PNEUMATIC_APU_BLEED: 0, I_OH_ELEC_APU_START_U: 0,
-      S_FCU_EFIS1_BARO_STD: 0, I_FCU_EFIS1_QNH: 1, N_FCU_EFIS1_BARO_HPA: 1018, N_FCU_ALTITUDE: 36000,
+      S_FCU_EFIS1_BARO_STD: 0, I_FCU_EFIS1_QNH: 1, N_FCU_EFIS1_BARO_HPA: 1018, I_FCU_EFIS2_QNH: 1, N_FCU_EFIS2_BARO_HPA: 1018, N_FCU_ALTITUDE: 36000,
       S_FCU_ALTITUDE_SCALE: 0, I_MIP_AUTOBRAKE_LO_L: 0, I_MIP_AUTOBRAKE_MED_L: 0, I_MIP_AUTOBRAKE_MAX_L: 0,
       N_MISC_PERF_TO_V1: 142, N_MISC_PERF_TO_VR: 146, N_MISC_PERF_TO_V2: 151,
       FSDT_GSX_COUATL_STARTED: 1, FSDT_GSX_REFUELING_STATE: 5, FSDT_GSX_CATERING_STATE: 1, FSDT_GSX_BOARDING_STATE: 1,
@@ -56,6 +56,16 @@ class DemoFlight extends EventEmitter {
       this.lv.I_FCU_EFIS1_QNH = d > 0 ? 0 : 1;
     }
     if (name === 'E_FCU_EFIS1_BARO') this.lv.N_FCU_EFIS1_BARO_HPA += value - (this.lv[name] || 0);
+    if (name === 'S_FCU_EFIS2_BARO_STD') {
+      const d = value - (this.lv[name] || 0);
+      this.lv.I_FCU_EFIS2_QNH = d > 0 ? 0 : 1;
+      // démo : le « commandant » règle son côté juste après
+      setTimeout(() => { this.lv.I_FCU_EFIS1_QNH = this.lv.I_FCU_EFIS2_QNH; }, 1500);
+    }
+    if (name === 'E_FCU_EFIS2_BARO') {
+      this.lv.N_FCU_EFIS2_BARO_HPA += value - (this.lv[name] || 0);
+      setTimeout(() => { this.lv.N_FCU_EFIS1_BARO_HPA = this.lv.N_FCU_EFIS2_BARO_HPA; }, 1500);
+    }
     if (name === 'E_FCU_ALTITUDE') {
       const step = this.lv.S_FCU_ALTITUDE_SCALE === 1 ? 1000 : 100;
       this.lv.N_FCU_ALTITUDE += (value - (this.lv[name] || 0)) * step;

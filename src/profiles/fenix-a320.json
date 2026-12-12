@@ -133,6 +133,7 @@
         "E_FCU_EFIS2_BARO"
       ],
       "display": "N_FCU_EFIS1_BARO_HPA",
+      "display2": "N_FCU_EFIS2_BARO_HPA",
       "mode": [
         "S_FCU_EFIS1_BARO_MODE",
         "S_FCU_EFIS2_BARO_MODE"
@@ -166,6 +167,8 @@
     "S_FCU_EFIS1_BARO_STD",
     "I_FCU_EFIS1_QNH",
     "N_FCU_EFIS1_BARO_HPA",
+    "N_FCU_EFIS2_BARO_HPA",
+    "I_FCU_EFIS2_QNH",
     "N_FCU_ALTITUDE",
     "S_FCU_ALTITUDE_SCALE",
     "I_MIP_AUTOBRAKE_LO_L",
@@ -194,6 +197,7 @@
   "toTest": [
     "A_FC_SPEEDBRAKE : 0 = armé, 1 = rentré (à confirmer en vol)",
     "I_FCU_EFIS1_QNH : voyant QNH (sert à savoir si l'altimètre est en STD)",
-    "N_FCU_EFIS1_BARO_HPA : valeur QNH affichée en hPa"
+    "N_FCU_EFIS1_BARO_HPA : valeur QNH affichée en hPa",
+    "N_FCU_EFIS2_BARO_HPA / I_FCU_EFIS2_QNH : côté copilote (par symétrie, à confirmer)"
   ]
 }

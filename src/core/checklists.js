@@ -13,7 +13,7 @@ const CHECKLISTS = [
       { c: 'ADIRS', r: 'NAV' },
       { c: 'Fuel quantity', r: 'Checked' },
       { c: 'T.O data', r: 'Set', check: (v) => v.v1 > 0 },
-      { c: 'Baro ref', r: 'Set, both' },
+      { c: 'Baro ref', r: 'Set, both', check: (v) => v.qnh == null || v.qnhFo == null || (!v.baroStd && !v.baroStdFo && Math.abs(v.qnh - v.qnhFo) <= 1) },
       { c: 'Windows / doors', r: 'Closed' },
       { c: 'Beacon', r: 'On', check: (v) => v.beacon },
       { c: 'Thrust levers', r: 'Idle' },

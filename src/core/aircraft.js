@@ -103,12 +103,24 @@ class Aircraft {
     return this.writeCounter(lvar, base + delta);
   }
 
-  async setBaroStd(std) {
+  // side : 'fo' = seulement l'altimètre du copilote (côté droit, EFIS 2), 'both' = les deux
+  static sideFilter(side) { return side === 'fo' ? (lv) => /EFIS2/.test(lv) : side === 'cpt' ? (lv) => /EFIS1/.test(lv) : () => true; }
+
+  async setBaroStd(std, side = 'both') {
     const c = this.ctl('baroStd');
+    const f = Aircraft.sideFilter(side);
     let ok = true;
-    for (const lv of c.counters) ok = (await this.stepCounter(lv, std ? c.std : c.qnh)) && ok;
-    this.log(`Geste : altimètres → ${std ? 'STD' : 'QNH'} ${ok ? 'OK' : 'ÉCHEC'}`);
+    for (const lv of c.counters.filter(f)) ok = (await this.stepCounter(lv, std ? c.std : c.qnh)) && ok;
+    this.log(`Geste : altimètre${side === 'fo' ? ' copilote' : 's'} → ${std ? 'STD' : 'QNH'} ${ok ? 'OK' : 'ÉCHEC'}`);
     return ok;
+  }
+
+  // altimètre d'un côté tel qu'affiché : { std, hpa } (null si illisible)
+  baroOf(side) {
+    const n = side === 'fo' ? 2 : 1;
+    const lv = (k) => { const x = this.demo ? this.demo.lv[k] : this.sim.readLvar(k); return Number.isFinite(Number(x)) && x !== null ? Number(x) : null; };
+    const light = lv(`I_FCU_EFIS${n}_QNH`), hpa = lv(`N_FCU_EFIS${n}_BARO_HPA`);
+    return { std: light === null ? null : light < 0.5, hpa: hpa === null ? null : Math.round(hpa) };
   }
 
   // Tourne un bouton jusqu'à ce que l'affichage montre la valeur voulue (quelques essais au plus).
@@ -130,14 +142,16 @@ class Aircraft {
     return Number.isFinite(after) && Math.abs(after - target) <= tolerance;
   }
 
-  async setQnh(hpa) {
+  async setQnh(hpa, side = 'both') {
     const target = Math.round(hpa);
     const enc = this.ctl('baroEncoder');
-    for (const m of enc.mode) await this.write(m, enc.hpa);
-    await this.setBaroStd(false);
+    const f = Aircraft.sideFilter(side);
+    for (const m of enc.mode.filter(f)) await this.write(m, enc.hpa);
+    await this.setBaroStd(false, side);
     await wait(600);
-    const ok = await this._turnUntil({ counters: enc.counters, display: enc.display, target, step: 1, tolerance: 0.5, label: 'QNH' });
-    this.log(`Geste : QNH ${target} ${ok ? 'OK' : 'ÉCHEC'}`);
+    const display = side === 'fo' && enc.display2 ? enc.display2 : enc.display;
+    const ok = await this._turnUntil({ counters: enc.counters.filter(f), display, target, step: 1, tolerance: 0.5, label: side === 'fo' ? 'QNH copilote' : 'QNH' });
+    this.log(`Geste : QNH ${target}${side === 'fo' ? ' (côté copilote)' : ''} ${ok ? 'OK' : 'ÉCHEC'}`);
     return ok;
   }
 

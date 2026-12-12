@@ -32,8 +32,9 @@ test('ordres du pilote', { timeout: 60000 }, async () => {
   await check('landing lights off', () => lv.S_OH_EXT_LT_LANDING_L === 0 && lv.S_OH_EXT_LT_LANDING_R === 0);
   await check('seatbelts off', () => lv.S_OH_SIGNS === 0);
   await check('seatbelts on', () => lv.S_OH_SIGNS === 1);
-  await check('set standard', () => lv.I_FCU_EFIS1_QNH === 0);
-  await check('set qnh', () => lv.I_FCU_EFIS1_QNH === 1 && lv.N_FCU_EFIS1_BARO_HPA === 1009);
+  // comme au vrai : le copilote ne règle que son altimètre (côté droit, EFIS 2)
+  await check('set standard', () => lv.I_FCU_EFIS2_QNH === 0);
+  await check('set qnh', () => lv.I_FCU_EFIS2_QNH === 1 && lv.N_FCU_EFIS2_BARO_HPA === 1009);
   for (const [c, n] of [['autobrake low', 'LO'], ['autobrake medium', 'MED'], ['autobrake max', 'MAX']]) {
     await check(c, () => lv[`I_MIP_AUTOBRAKE_${n}_L`] === 1);
     const seq = writes.filter(([k]) => k === `S_MIP_AUTOBRAKE_${n}`).map(([, v]) => v);
@@ -223,4 +224,15 @@ test('contrôle de la PERF APPR remplie par le pilote', { timeout: 20000 }, asyn
   await co.checkPerfAppr();
   const m = frs[frs.length - 1];
   assert(/QNH 1013 entré, l'ATIS donne 1018/.test(m) && /la piste en service est la 26L/.test(m) && /minimums/.test(m), m);
+});
+
+test('altimètres : le copilote recoupe celui du commandant', { timeout: 40000 }, async () => {
+  const { co } = setup(true);
+  const frs = []; co.on('bubble', (b) => frs.push(b.fr));
+  co.ac.baroOf = () => ({ std: false, hpa: 1022 });
+  await co.crossCheckBaro('qnh', 1022);
+  assert(/QNH 1022 des deux côtés/.test(frs[frs.length - 1]), frs[frs.length - 1]);
+  co.ac.baroOf = () => ({ std: false, hpa: 1013 });
+  await co.crossCheckBaro('qnh', 1022);
+  assert(/Ton altimètre affiche QNH 1013, le QNH est 1022/.test(frs[frs.length - 1]), frs[frs.length - 1]);
 });

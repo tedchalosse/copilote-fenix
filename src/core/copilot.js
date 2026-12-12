@@ -18,7 +18,7 @@ const DEFAULT_SETTINGS = {
   timeoutSec: 10,
   auto: {
     gear: true, flaps: true, lights: true, seatbelts: false, baro: true, spoilers: true,
-    approachPhase: true, stepClimb: true, flows: true, gsx: true, atcAltitude: true, apuDeparture: true, squawk: true, perfApprCheck: true,
+    approachPhase: true, stepClimb: true, flows: true, gsx: true, atcAltitude: true, apuDeparture: true, squawk: true, perfApprCheck: true, baroBoth: false,
   },
   transAlt: 5000,
   transLevel: 6000,
@@ -110,6 +110,8 @@ class Copilot extends EventEmitter {
         this.info(st ? 'ATC Les Ailes Tricolores relié : je suis les niveaux qu\'il autorise et je fais les demandes de palier.' : 'ATC Les Ailes Tricolores n\'est plus relié.');
       }
     }
+    // QNH du départ donné par l'ATC (clearance) : le copilote règle son altimètre
+    if (st && this.atc === 'atclat' && this.phase && /PARKED|TAXI_OUT/.test(this.phase) && Number(st.depQnh) > 900 && st.squawk) this.departureBaro(Number(st.depQnh));
     // rien tant que le simulateur n'est pas chargé et l'avion stable (sinon il agit dans le vide)
     if (st && this.atc === 'atclat' && !this.paused && this.phase) this._atcLatLogic(prev, st);
   }
@@ -319,6 +321,8 @@ class Copilot extends EventEmitter {
       apuBleed: v('S_OH_PNEUMATIC_APU_BLEED') > 0.5,
       baroStd: qnhLight === null ? null : qnhLight < 0.5,
       qnh: v('N_FCU_EFIS1_BARO_HPA'),
+      baroStdFo: v('I_FCU_EFIS2_QNH') === null ? null : v('I_FCU_EFIS2_QNH') < 0.5,
+      qnhFo: v('N_FCU_EFIS2_BARO_HPA'),
       fcuAlt: v('N_FCU_ALTITUDE'),
       autobrake: v('I_MIP_AUTOBRAKE_MAX_L') > 0.5 ? 'MAX' : v('I_MIP_AUTOBRAKE_MED_L') > 0.5 ? 'MED' : v('I_MIP_AUTOBRAKE_LO_L') > 0.5 ? 'LO' : null,
       v1: v('N_MISC_PERF_TO_V1') || 0,
@@ -524,8 +528,11 @@ class Copilot extends EventEmitter {
       }
       if (this.crossed('alt', this.settings.transAlt, 1) && a.baro) {
         this.once('std', async () => {
-          await this.ac.setBaroStd(true);
-          this.say('Transition altitude, standard set', 'Altitude de transition : altimètres en STD');
+          const side = this.baroSide();
+          await this.ac.setBaroStd(true, side);
+          if (side === 'both') return this.say('Transition altitude, standard set', 'Altitude de transition : altimètres en STD');
+          this.say('Transition altitude, standard', 'Altitude de transition : STD affiché de mon côté, à toi.');
+          this.crossCheckBaro('std');
         });
       }
       if (this.crossed('alt', 10000, 1)) {
@@ -543,8 +550,11 @@ class Copilot extends EventEmitter {
         this.once('qnh', async () => {
           const atcQnh = this.atc === 'atclat' && this.atcLat && Number(this.atcLat.arrQnh);
           const q = Math.round(atcQnh && atcQnh > 900 && atcQnh < 1100 ? atcQnh : s.slp);
-          const ok = await this.ac.setQnh(q);
-          this.say(`Transition level, QNH ${spellDigits(q)} set`, ok ? `Niveau de transition : QNH ${q} affiché` : `QNH ${q} : vérifie l'affichage`);
+          const side = this.baroSide();
+          const ok = await this.ac.setQnh(q, side);
+          if (side === 'both') return this.say(`Transition level, QNH ${spellDigits(q)} set`, ok ? `Niveau de transition : QNH ${q} affiché` : `QNH ${q} : vérifie l'affichage`);
+          this.say(`Transition level, QNH ${spellDigits(q)}`, ok ? `Niveau de transition : QNH ${q} affiché de mon côté, à toi.` : `QNH ${q} : je n'ai pas pu régler mon altimètre, vérifie-le.`);
+          this.crossCheckBaro('qnh', q);
         });
       }
       if (this.crossed('alt', 10000, -1)) {
@@ -886,6 +896,10 @@ class Copilot extends EventEmitter {
 
   async beforePushback(why) {
     this.departureApu();
+    if (!this.flight.depBaro && this.state && this.state.slp > 900) {
+      const aq = this.atcLat && Number(this.atcLat.depQnh);
+      this.departureBaro(aq > 900 && aq < 1100 ? aq : this.state.slp);
+    }
     if (this.flight.beforePushDone) return;
     this.flight.beforePushDone = true;
     const done = [];
@@ -993,10 +1007,11 @@ class Copilot extends EventEmitter {
     if (c === 'landing lights off') { await this.ac.set('landingLights', 'retract'); return this.say('Landing lights off', 'Phares d\'atterrissage rentrés'); }
     if (c === 'seatbelts on' || c === 'seat belts on') { await this.ac.set('seatbelts', 'on'); return this.say('Seat belts on', 'Consignes ceinture allumées'); }
     if (c === 'seatbelts off' || c === 'seat belts off') { await this.ac.set('seatbelts', 'off'); return this.say('Seat belts off', 'Consignes ceinture éteintes'); }
-    if (c === 'set standard' || c === 'standard') { await this.ac.setBaroStd(true); return this.say('Standard set', 'Altimètres en STD'); }
+    if (c === 'set standard' || c === 'standard') { await this.ac.setBaroStd(true, this.baroSide()); return this.say('Standard set', this.baroSide() === 'fo' ? 'STD affiché de mon côté' : 'Altimètres en STD'); }
     if (c === 'set qnh' || c === 'qnh') {
-      const q = Math.round(this.state ? this.state.slp : 1013);
-      const ok = await this.ac.setQnh(q);
+      const aq = this.atcLat && Number(this.state && this.state.agl < 3000 && this.phase && /DESCENT|APPROACH|LANDING|TAXI_IN/.test(this.phase) ? this.atcLat.arrQnh : this.atcLat.depQnh);
+      const q = Math.round(aq && aq > 900 && aq < 1100 ? aq : this.state ? this.state.slp : 1013);
+      const ok = await this.ac.setQnh(q, this.baroSide());
       return this.say(`QNH ${spellDigits(q)} set`, ok ? `QNH ${q} affiché` : `QNH ${q} : vérifie l'affichage`);
     }
     if (c === 'apu start') { await this.ac.set('apuMaster', 'on'); await wait(3000); await this.ac.pulse('apuStart'); return this.say('APU starting', 'APU en démarrage'); }
@@ -1020,6 +1035,32 @@ class Copilot extends EventEmitter {
   }
 
   // ---------- checklists ----------
+  // Altimètres : comme au vrai, chacun règle le sien (le copilote = côté droit), puis on recoupe
+  baroSide() { return this.settings.auto.baroBoth ? 'both' : 'fo'; }
+
+  // attend que le commandant ait réglé son altimètre (20 s au plus), puis recoupe à voix haute
+  async crossCheckBaro(kind, q) {
+    const good = (b) => (kind === 'std' ? b.std === true : b.std === false && b.hpa !== null && Math.abs(b.hpa - q) <= 1);
+    let b = this.ac.baroOf('cpt');
+    if (b.std === null && b.hpa === null) return; // altimètre du commandant illisible : pas de recoupement
+    for (let i = 0; i < 20 && !good(b); i++) { await wait(1000); b = this.ac.baroOf('cpt'); }
+    if (good(b)) return this.say(kind === 'std' ? 'Standard, checked' : `QNH ${spellDigits(q)}, checked`, kind === 'std' ? 'Altimètres en STD des deux côtés : recoupé.' : `QNH ${q} des deux côtés : recoupé.`);
+    const shown = b.std ? 'STD' : `QNH ${b.hpa}`;
+    this.warn('Check your altimeter', kind === 'std' ? `Ton altimètre est encore en ${shown} : passe-le en STD.` : `Ton altimètre affiche ${shown}, le QNH est ${q}.`);
+  }
+
+  // QNH du départ : réglé de son côté dès qu'il est connu (clearance de l'ATC, sinon avant le repoussage)
+  async departureBaro(q) {
+    if (this.flight.depBaro || !this.settings.auto.baro) return;
+    this.flight.depBaro = true;
+    q = Math.round(q);
+    const side = this.baroSide();
+    const ok = await this.ac.setQnh(q, side);
+    if (side === 'both') return this.say(`QNH ${spellDigits(q)} set`, ok ? `QNH du départ ${q} affiché` : `QNH ${q} : vérifie l'affichage`);
+    this.say(`QNH ${spellDigits(q)}`, ok ? `QNH du départ ${q} affiché de mon côté, à toi.` : `QNH ${q} : je n'ai pas pu régler mon altimètre.`);
+    this.crossCheckBaro('qnh', q);
+  }
+
   startChecklist(id) {
     const def = CHECKLISTS.find((x) => x.id === id);
     if (!def) return;
