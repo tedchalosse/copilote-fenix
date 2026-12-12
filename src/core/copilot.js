@@ -110,7 +110,8 @@ class Copilot extends EventEmitter {
         this.info(st ? 'ATC Les Ailes Tricolores relié : je suis les niveaux qu\'il autorise et je fais les demandes de palier.' : 'ATC Les Ailes Tricolores n\'est plus relié.');
       }
     }
-    if (st && this.atc === 'atclat' && !this.paused) this._atcLatLogic(prev, st);
+    // rien tant que le simulateur n'est pas chargé et l'avion stable (sinon il agit dans le vide)
+    if (st && this.atc === 'atclat' && !this.paused && this.phase) this._atcLatLogic(prev, st);
   }
 
   // Durée estimée d'un message du contrôleur (voix Azure : environ 14 caractères par seconde).
@@ -127,7 +128,7 @@ class Copilot extends EventEmitter {
     if (Date.now() < (this.atcBusyUntil || 0)) return;
     // niveau / altitude autorisés (on retient ce qui a déjà été traité)
     const ft = Number(st.clearedFt);
-    if (this.atcHandledFt === undefined) this.atcHandledFt = prev ? Number(prev.clearedFt) : NaN;
+    if (this.atcHandledFt === undefined) this.atcHandledFt = NaN; // déjà au FCU : « already » évite un geste inutile
     const already = Number.isFinite(this.view.fcuAlt) && Math.abs(this.view.fcuAlt - ft) < 50;
     if (Number.isFinite(ft) && ft > 0 && ft !== this.atcHandledFt && this.state) {
       this.atcHandledFt = ft;
@@ -167,16 +168,24 @@ class Copilot extends EventEmitter {
     }
     // code transpondeur donné par le contrôle
     const sq = st.squawk ? String(st.squawk).padStart(4, '0') : null;
-    if (this.atcHandledSquawk === undefined) this.atcHandledSquawk = prev && prev.squawk ? String(prev.squawk).padStart(4, '0') : null;
+    // déjà affiché dans l'avion : rien à faire. Pas encore réussi (avion pas sous tension) : nouvel essai toutes les 30 s
+    if (sq && this.flight.squawkRetry === sq && Date.now() > (this.flight.squawkRetryAt || 0)) {
+      if (this.ac.squawkIs(sq)) { this.flight.squawkRetry = null; this.say(`Squawk ${spellDigits(sq)} set`, `Transpondeur ${sq} affiché`); }
+      else if ((this.flight.squawkTries || 0) < 10) {
+        this.flight.squawkTries = (this.flight.squawkTries || 0) + 1; this.flight.squawkRetryAt = Date.now() + 30000;
+        this.ac.setSquawk(sq).then((ok) => { if (ok && this.flight.squawkRetry === sq) { this.flight.squawkRetry = null; this.say(`Squawk ${spellDigits(sq)} set`, `Transpondeur ${sq} affiché`); } });
+      } else { this.flight.squawkRetry = null; this.info(`Je n'arrive pas à afficher le transpondeur ${sq} : affiche-le sur le boîtier ATC du piédestal.`); }
+    }
     if (sq && sq !== this.atcHandledSquawk) {
       this.atcHandledSquawk = sq;
-      const shown = this.state && this.state.lv ? Number(this.state.lv.N_FREQ_XPDR_SELECTED) : NaN;
-      if (shown !== Number(sq)) {
+      if (!this.ac.squawkIs(sq)) {
         this.ask('atc-squawk-' + sq, `Squawk ${spellDigits(sq)}, set?`, `Le contrôle nous donne le transpondeur ${sq}. Je l'affiche ?`, {
           auto: a.squawk !== false, valid: () => this.atcLat && String(this.atcLat.squawk).padStart(4, '0') === sq,
           onYes: async () => {
             const ok = await this.ac.setSquawk(sq);
-            this.say(`Squawk ${spellDigits(sq)} set`, ok ? `Transpondeur ${sq} affiché` : `Transpondeur ${sq} : vérifie l'affichage`);
+            if (ok) this.say(`Squawk ${spellDigits(sq)} set`, `Transpondeur ${sq} affiché`);
+            else { this.flight.squawkRetry = sq; this.flight.squawkTries = 0; this.flight.squawkRetryAt = Date.now() + 30000;
+              this.info(`Le transpondeur ${sq} ne s'affiche pas encore (avion pas sous tension ?) : je réessaie toutes les 30 secondes.`); }
           },
         });
       }

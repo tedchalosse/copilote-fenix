@@ -174,17 +174,44 @@ class Aircraft {
     return this.stepCounter(c.knob, c.pull);
   }
 
-  // Code transpondeur (ex. 4743) : commande standard XPNDR_SET, en BCD (un chiffre par groupe de 4 bits).
+  // Code transpondeur affiché dans l'avion (lu dans le simulateur), ou null si inconnu.
+  squawkShown() {
+    if (this.demo) return Number.isFinite(this.demo.lv.N_FREQ_XPDR_SELECTED) ? String(this.demo.lv.N_FREQ_XPDR_SELECTED).padStart(4, '0') : null;
+    const v = this.sim && this.sim.state ? this.sim.state.xpdr : undefined;
+    if (!Number.isFinite(v) || v < 0) return null;
+    const n = Math.round(v);
+    // valeur en BCD (0x4743) ; certaines versions la donnent en décimal (4743)
+    const bcd = n.toString(16).padStart(4, '0');
+    return /^[0-7]{4}$/.test(bcd) ? bcd : String(n).padStart(4, '0');
+  }
+  squawkIs(code) {
+    if (this.demo) return this.squawkShown() === code;
+    const v = this.sim && this.sim.state ? this.sim.state.xpdr : undefined;
+    if (!Number.isFinite(v)) return false;
+    const n = Math.round(v);
+    return n === parseInt(code, 16) || n === Number(code);
+  }
+
+  // Code transpondeur (ex. 4743) : comme un vrai copilote, on tape les 4 chiffres sur le clavier
+  // du boîtier ATC du piédestal (S_PED_ATC_0 à 7) ; si le code n'apparaît pas, commande standard XPNDR_SET (BCD).
   async setSquawk(code) {
     const c = String(code || '').trim();
     if (!/^[0-7]{4}$/.test(c)) { this.log(`Transpondeur : code invalide « ${c} »`); return false; }
-    const bcd = parseInt(c, 16);
     if (this.demo) { this.demo.lv.N_FREQ_XPDR_SELECTED = Number(c); return true; }
-    try { this.sim.sendEvent('XPNDR_SET', bcd); } catch (e) { this.log('Transpondeur : ' + e.message); return false; }
-    await wait(800);
-    const shown = this.sim.readLvar('N_FREQ_XPDR_SELECTED');
-    const ok = shown === null || Number(shown) === Number(c);
-    this.log(`Geste : transpondeur ${c} ${ok ? 'OK' : `à vérifier (affiché ${shown})`}`);
+    if (!this.sim.connected) { this.log('Transpondeur : simulateur non connecté'); return false; }
+    for (const d of c) {
+      const k = 'S_PED_ATC_' + d;
+      try { await this.write(k, 1); await wait(120); await this.write(k, 0); await wait(250); } catch (e) { /* on passe à la commande standard */ }
+    }
+    await wait(900);
+    let how = 'clavier';
+    if (!this.squawkIs(c)) {
+      how = 'commande standard';
+      try { this.sim.sendEvent('XPNDR_SET', parseInt(c, 16)); } catch (e) { this.log('Transpondeur : ' + e.message); }
+      await wait(900);
+    }
+    const ok = this.squawkIs(c);
+    this.log(`Geste : transpondeur ${c} ${ok ? 'OK (' + how + ')' : `pas affiché (lu ${this.squawkShown() || 'rien'})`}`);
     return ok;
   }
 

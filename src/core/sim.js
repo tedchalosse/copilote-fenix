@@ -26,6 +26,7 @@ const SIMVARS = [
   ['rev1', 'TURB ENG REVERSE NOZZLE PERCENT:1', 'percent'],
   ['spoilers', 'SPOILERS LEFT POSITION', 'percent over 100'],
   ['accel', 'ACCELERATION BODY Z', 'feet per second squared'],
+  ['xpdr', 'TRANSPONDER CODE:1', 'Bco16'],
 ];
 
 const DEF_STATE = 1;
@@ -69,22 +70,35 @@ class Sim extends EventEmitter {
   async _connect() {
     if (this._stopped) return;
     try {
-      const { recvOpen, handle } = await open('Copilote Fenix', Protocol.KittyHawk);
+      // délai maximum : sinon une connexion bloquée (simu en chargement) ne serait jamais relancée
+      const { recvOpen, handle } = await Promise.race([
+        open('Copilote Fenix', Protocol.KittyHawk),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('pas de réponse du simulateur')), 15000)),
+      ]);
       this.handle = handle;
       this.log(`SimConnect connecté : ${recvOpen.applicationName}`);
       this._define();
       handle.on('simObjectData', (d) => this._onData(d));
-      handle.on('exception', (e) => this.log(`SimConnect exception ${e.exception} (paquet ${e.sendId})`));
-      const down = () => {
+      // exceptions : pendant le chargement (menu du simu, avion pas encore là), MSFS refuse les demandes ; on le note une fois
+      this._exc = 0; this._excAt = 0;
+      handle.on('exception', (e) => {
+        this._exc++;
+        if (Date.now() - this._excAt > 60000) { this._excAt = Date.now(); this.log(`SimConnect : demande refusée (exception ${e.exception}, normal pendant le chargement du simu)`); }
+      });
+      this._lastData = Date.now();
+      const down = (why) => {
         if (this.handle !== handle) return;
+        this.log('SimConnect déconnecté' + (why ? ' : ' + why : '') + ' — nouvel essai toutes les 5 s');
+        try { handle.close(); } catch {}
         this.handle = null;
         clearInterval(this._timer);
         this._setConnected(false);
         this._scheduleRetry();
       };
-      handle.on('quit', down);
-      handle.on('close', down);
-      handle.on('error', down);
+      handle.on('quit', () => down('simulateur fermé'));
+      handle.on('close', () => down('liaison fermée'));
+      handle.on('error', (e) => down(e && e.message));
+      this._down = down;
       this._setConnected(true);
       this._timer = setInterval(() => this._request(), 250);
     } catch (e) {
@@ -117,10 +131,13 @@ class Sim extends EventEmitter {
     h.addToDataDefinition(DEF_TITLE, 'TITLE', null, SimConnectDataType.STRING256);
     this._titleCounter = 0;
     this._events = new Map(); // à refaire après chaque reconnexion
+    this._writeDefs = new Map(); // idem pour les écritures de variables L:
   }
 
   _request() {
     if (!this.handle) return;
+    // surveillance : plus aucune donnée depuis 20 s alors que l'avion répondait → on relance la connexion
+    if (this._gotData && Date.now() - this._lastData > 20000 && this._down) { this._gotData = false; this._down('plus de données depuis 20 s'); return; }
     try {
       this.handle.requestDataOnSimObject(REQ_STATE, DEF_STATE, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE);
       if (this._titleCounter++ % 20 === 0) {
@@ -137,6 +154,7 @@ class Sim extends EventEmitter {
       return;
     }
     if (d.requestID !== REQ_STATE) return;
+    this._lastData = Date.now(); this._gotData = true;
     const s = {};
     for (const [key] of SIMVARS) s[key] = d.data.readFloat64();
     s.lv = {};
