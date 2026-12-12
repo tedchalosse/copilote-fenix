@@ -227,6 +227,7 @@ class Copilot extends EventEmitter {
     if (this.queue.some((q) => q.id === id)) return;
     const until = this.declined[id];
     if (until && Date.now() < until) return;
+    if (this.doneAt && Date.now() - (this.doneAt[id] || 0) < 10000) return;
     const q = { id, en, fr, onYes, onNo, auto: auto && !mustAnswer, mustAnswer, valid };
     if (this.pending || this.queue.length) this.queue.push(q);
     else this._showQuestion(q);
@@ -255,6 +256,8 @@ class Copilot extends EventEmitter {
     this.pending = null;
     this.emit('pending', null);
     if (yes) {
+      // l'avion met quelques secondes à montrer le résultat (volets en mouvement…) : pas de nouvelle question identique tout de suite
+      (this.doneAt = this.doneAt || {})[q.id] = Date.now();
       if (byTimeout) this.log(`Pas de réponse : « ${q.en} » → je le fais.`);
       Promise.resolve(q.onYes && q.onYes(byTimeout)).catch((e) => this.log('Erreur action : ' + e.message));
     } else {
@@ -1079,7 +1082,7 @@ class Copilot extends EventEmitter {
     if (this.checklist) { this.checklist = null; this.emit('checklist', null); }
     this.phase = null;
     this.flight = {};
-    this.declined = {};
+    this.declined = {}; this.doneAt = {};
     this.busy = false;
     this.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
     const st = this.atcLat;
