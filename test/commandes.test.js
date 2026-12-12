@@ -203,3 +203,24 @@ test('annuler le vol : tout repart de zéro, l\'ATC déjà traité n\'est pas re
   await new Promise((r) => setTimeout(r, 300));
   assert(!said.slice(n).some((t) => /Squawk|10000|one zero thousand/i.test(String(t))), 'pas de geste ATC refait : ' + said.slice(n).join(' | '));
 });
+
+test('contrôle de la PERF APPR remplie par le pilote', { timeout: 20000 }, async () => {
+  const mcdu = require('../src/core/mcdu');
+  const { co } = setup(true);
+  const frs = []; co.on('bubble', (b) => frs.push(b.fr));
+  const page = (q, t, w, fin, dh) => mcdu.parseScreen(`<display><title>APPR</title><line>QNH    FLP RETR   FINAL</line><line>c${q}    wF=146  g${fin}</line>
+<line>TEMP   SLT RETR   BARO</line><line>c${t}    wS=184  c[    ]</line><line>MAG WIND  CLEAN  RADIO</line><line>c${w}  wO=207   c${dh}</line>
+<line></line><line></line><line></line><line></line><line></line><line></line><scratchpad></scratchpad></display>`);
+  let screen = null;
+  const keys = [];
+  co.ac.mcduKey = async (k) => { keys.push(k); if (k === 'PERF') co.mcduScreen = mcdu.parseScreen('<display><title>CRZ</title></display>'); if (k === 'LSK6R') co.mcduScreen = screen; return true; };
+  co.atcLat = { arrAtis: { letter: 'K', rwy: '26L', qnh: 1018, temp: 9, wind: { dir: 250, kt: 12 } } };
+  screen = page('1018', '9°', '248°/012', 'ILS26L', '200');
+  await co.checkPerfAppr();
+  assert(/PERF APPR contrôlée : QNH 1018.*conforme à l'ATIS K/.test(frs[frs.length - 1]), frs[frs.length - 1]);
+  assert.strictEqual(keys[keys.indexOf('PERF') + 1], 'LSK6R', 'NEXT PHASE jusqu’à APPR'); assert.strictEqual(keys[keys.length - 1], 'FPLN', 'MCDU remis sur F-PLN');
+  screen = page('1013', '9°', '248°/012', 'ILS27R', '[    ]');
+  await co.checkPerfAppr();
+  const m = frs[frs.length - 1];
+  assert(/QNH 1013 entré, l'ATIS donne 1018/.test(m) && /la piste en service est la 26L/.test(m) && /minimums/.test(m), m);
+});

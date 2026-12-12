@@ -121,7 +121,38 @@ function findLsk(screen, word) {
   return null;
 }
 
+// Page PERF APPR : QNH, TEMP, MAG WIND (colonne de gauche), FINAL, MDA/BARO, DH/RADIO (colonne de droite).
+// Rangées : lines[2k] = libellés, lines[2k+1] = valeurs (k = 0 à 5). Un champ vide montre des cases [ ] ou des tirets.
+function isPerfApprPage(screen) {
+  return !!screen && /\bAPPR\b/.test(screen.title) && !/ACTIVATE/.test(screen.title);
+}
+function parsePerfAppr(screen) {
+  if (!isPerfApprPage(screen)) return null;
+  const L = screen.lines;
+  const left = (s) => String(s || '').trim().split(/\s{2,}|\s(?=\S{1,8}\s*$)/)[0].trim();
+  const right = (s) => { const t = String(s || '').trim().split(/\s+/); return t.length > 1 ? t[t.length - 1] : ''; };
+  const empty = (v) => !v || /[\[\]_]/.test(v) || /^-+$/.test(v) || /^\*?$/.test(v);
+  const num = (v) => { const m = /-?\d+(\.\d+)?/.exec(v || ''); return m ? Number(m[0]) : null; };
+  const firstTok = (s) => String(s || '').trim().split(/\s+/)[0] || '';
+  const qRaw = firstTok(L[1]);
+  let qnh = empty(qRaw) ? null : num(qRaw);
+  if (qnh != null && qnh < 40) qnh = Math.round(qnh * 33.8639); // saisie en inHg
+  const tRaw = firstTok(L[3]);
+  const wRaw = firstTok(L[5]);
+  const wm = /(\d{1,3})\D{0,2}\/\s*(\d{1,3})/.exec(wRaw);
+  const fin = right(L[1]);
+  const mda = right(L[3]), dh = right(L[5]);
+  return {
+    qnh, temp: empty(tRaw) ? null : num(tRaw),
+    wind: empty(wRaw) || !wm ? null : { dir: Number(wm[1]), kt: Number(wm[2]) },
+    final: empty(fin) ? null : fin,
+    mda: empty(mda) || /^NO$/.test(mda) ? null : mda, dh: empty(dh) ? null : dh,
+    raw: { qnh: qRaw, temp: tRaw, wind: wRaw, final: fin, mda, dh },
+  };
+}
+
 module.exports = {
+  isPerfApprPage, parsePerfAppr,
   stripCodes,
   parseScreen,
   isFlightPlanPage,

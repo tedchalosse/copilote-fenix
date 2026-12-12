@@ -42,3 +42,20 @@ test('trouve la touche de ligne d\'un mot', () => {
   assert.strictEqual(mcdu.findLsk(sc, 'ACTIVATE'), 'LSK6L');
   assert.strictEqual(mcdu.findLsk(sc, 'CONFIRM'), 'LSK6R');
 });
+
+test('page PERF APPR : valeurs saisies et champs vides', () => {
+  const xml = (q, t, w, mda, dh) => `<display><title>s      APPR</title>
+<line>s QNH    FLP RETR    FINAL</line><line>c${q}    wF=146  gILS32R</line>
+<line>s TEMP   SLT RETR    BARO</line><line>c${t}    wS=184     c${mda}</line>
+<line>s MAG WIND  CLEAN   RADIO</line><line>c${w}  wO=207      c${dh}</line>
+<line>s TRANS ALT</line><line>c5000</line>
+<line>s VAPP  VLS      LDG CONF</line><line>c137  132     CONF3*</line>
+<line>s</line><line>w<PHASE      NEXT PHASE></line>
+<scratchpad></scratchpad></display>`;
+  const p = mcdu.parsePerfAppr(mcdu.parseScreen(xml('1025', '12°', '270°/010', '[    ]', '200')));
+  assert.strictEqual(p.qnh, 1025); assert.strictEqual(p.temp, 12); assert.deepStrictEqual(p.wind, { dir: 270, kt: 10 });
+  assert.strictEqual(p.final, 'ILS32R'); assert.strictEqual(p.mda, null); assert.strictEqual(p.dh, '200');
+  const e = mcdu.parsePerfAppr(mcdu.parseScreen(xml('[    ]', '---°', '---°/---', '[    ]', '[    ]')));
+  assert.strictEqual(e.qnh, null); assert.strictEqual(e.temp, null); assert.strictEqual(e.wind, null); assert.strictEqual(e.dh, null);
+  assert.strictEqual(mcdu.parsePerfAppr(mcdu.parseScreen('<display><title>CRZ</title></display>')), null);
+});

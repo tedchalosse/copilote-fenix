@@ -18,7 +18,7 @@ const DEFAULT_SETTINGS = {
   timeoutSec: 10,
   auto: {
     gear: true, flaps: true, lights: true, seatbelts: false, baro: true, spoilers: true,
-    approachPhase: true, stepClimb: true, flows: true, gsx: true, atcAltitude: true, apuDeparture: true, squawk: true,
+    approachPhase: true, stepClimb: true, flows: true, gsx: true, atcAltitude: true, apuDeparture: true, squawk: true, perfApprCheck: true,
   },
   transAlt: 5000,
   transLevel: 6000,
@@ -727,6 +727,23 @@ class Copilot extends EventEmitter {
       });
     }
 
+    // Préparation de l'arrivée : le pilote remplit PERF APPR, le copilote contrôle (procédure Airbus : PF prépare, PM vérifie)
+    if (a.perfApprCheck !== false && !this.pending && !this.busy) {
+      const td = info.td;
+      const arr = this.atcLat && this.atcLat.arrAtis;
+      if (this.phase === 'CRUISE' && td && td.mins !== null && td.mins <= 15 && td.mins > 3) {
+        this.once('perf-appr-remind', () => this.say('Descent preparation', 'Point de descente dans ' + Math.round(td.mins) + ' minutes : prépare l\'arrivée (F-PLN et PERF APPR), je contrôlerai ensuite.' + (arr ? ` ATIS ${arr.letter} à l'arrivée.` : '')));
+      }
+      const due = (this.phase === 'CRUISE' && td && td.mins !== null && td.mins <= 3) || this.phase === 'DESCENT';
+      if (due && !this.flight.perfChecked) { this.flight.perfChecked = arr ? arr.letter : '-'; this.checkPerfAppr(); }
+      // nouvelle information ATIS après le contrôle : on recontrôle une fois
+      else if (this.flight.perfChecked && arr && arr.letter && this.flight.perfChecked !== '-' && this.flight.perfChecked !== arr.letter && this.phase === 'DESCENT') {
+        this.flight.perfChecked = arr.letter;
+        this.info(`Nouvelle information ATIS ${arr.letter} à l'arrivée : je recontrôle la PERF APPR.`);
+        this.checkPerfAppr();
+      }
+    }
+
     // Phase d'approche
     if ((this.phase === 'DESCENT' || this.phase === 'APPROACH') && !this.flight.apprActivated && !this.flight.apprActivating) {
       const nmDecel = info.decel ? info.decel.nm : null;
@@ -735,6 +752,38 @@ class Copilot extends EventEmitter {
         this.ask('appr-phase', 'Activate approach phase?', 'J\'active la phase d\'approche sur le MCDU ?', { auto: a.approachPhase, valid: () => !this.flight.apprActivated && !s.onGround, onYes: () => this.activateApproachPhase() });
       }
     }
+  }
+
+  // Contrôle de la page PERF APPR remplie par le pilote, comparée à l'ATIS de l'arrivée (ATC Les Ailes Tricolores)
+  async checkPerfAppr() {
+    while (this.busy) await wait(200);
+    this.busy = true;
+    let p = null;
+    try {
+      await this.ac.mcduKey('PERF');
+      await wait(800);
+      for (let i = 0; i < 5 && !mcdu.isPerfApprPage(this.mcduScreen); i++) { await this.ac.mcduKey('LSK6R'); await wait(700); } // NEXT PHASE
+      p = mcdu.parsePerfAppr(this.mcduScreen);
+      await this.ac.mcduKey('FPLN');
+    } catch (e) { p = null; } finally { this.busy = false; }
+    if (!p) return this.warn('Unable to check approach performance', 'Je n\'arrive pas à afficher la page PERF APPR sur mon MCDU : vérifie-la toi-même.');
+    const arr = this.atcLat && this.atcLat.arrAtis;
+    const pb = [];
+    if (p.qnh == null) pb.push('QNH non renseigné');
+    else if (arr && arr.qnh && Math.abs(p.qnh - arr.qnh) > 1) pb.push(`QNH ${p.qnh} entré, l'ATIS donne ${arr.qnh}`);
+    if (p.temp == null) pb.push('température non renseignée');
+    else if (arr && arr.temp != null && Math.abs(p.temp - arr.temp) > 2) pb.push(`température ${p.temp}° entrée, l'ATIS donne ${arr.temp}°`);
+    if (!p.wind) pb.push('vent non renseigné');
+    else if (arr && arr.wind) {
+      const dd = Math.abs(((p.wind.dir - arr.wind.dir + 540) % 360) - 180);
+      if ((arr.wind.kt >= 4 && dd > 25) || Math.abs(p.wind.kt - arr.wind.kt) > 5) pb.push(`vent ${p.wind.dir}°/${p.wind.kt} kt entré, l'ATIS donne ${arr.wind.dir}°/${arr.wind.kt} kt`);
+    }
+    if (arr && arr.rwy && p.final && !p.final.includes(arr.rwy)) pb.push(`approche ${p.final} entrée, la piste en service est la ${arr.rwy}`);
+    if (!p.mda && !p.dh) pb.push('minimums (BARO ou RADIO) non renseignés');
+    const src = arr ? `l'ATIS ${arr.letter}` : 'l\'ATIS (non disponible ici : je n\'ai vérifié que les champs remplis)';
+    this.log(`PERF APPR lue : ${JSON.stringify(p.raw)} — ATIS : ${JSON.stringify(arr || null)}`);
+    if (!pb.length) return this.say('Approach performance checked', `PERF APPR contrôlée : QNH ${p.qnh}, ${p.temp}°, vent ${p.wind.dir}°/${p.wind.kt} kt${p.final ? ', ' + p.final : ''}${p.dh ? ', DH ' + p.dh : p.mda ? ', MDA ' + p.mda : ''} — conforme à ${src}.`);
+    return this.warn('Check approach performance', 'PERF APPR à corriger : ' + pb.join(' ; ') + '.');
   }
 
   async activateApproachPhase() {
@@ -953,6 +1002,7 @@ class Copilot extends EventEmitter {
     if (c === 'autobrake medium' || c === 'autobrake med') { await this.ac.pulse('autobrakeMed'); return this.say('Autobrake medium', 'Autobrake MED'); }
     if (c === 'autobrake max') { await this.ac.pulse('autobrakeMax'); return this.say('Autobrake max', 'Autobrake MAX'); }
     if (c === 'activate approach phase' || c === 'approach phase') return this.activateApproachPhase();
+    if (c === 'check perf appr' || c === 'check approach performance' || c === 'check perf') return this.checkPerfAppr();
     if (c === 'taxi flow' || c === 'after start flow') return this.flowTaxi();
     if (c === 'line up flow' || c === 'before takeoff flow' || c === 'lineup flow') return this.flowLineUp(false);
     if (c === 'after landing flow') return this.flowAfterLanding();

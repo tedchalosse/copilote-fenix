@@ -79,6 +79,7 @@ class DemoFlight extends EventEmitter {
     else if (key === 'ARROW_DOWN' && this.page === 'FPLN') this.scroll = Math.max(this.scroll - 1, 0);
     else if (key === 'LSK6L' && this.page === 'PERF') this.page = 'PERF_CONFIRM';
     else if (key === 'LSK6L' && this.page === 'PERF_CONFIRM') { this.page = 'PERF_APPR'; }
+    else if (key === 'LSK6R' && this.page === 'PERF') this.page = 'PERF_APPR'; // NEXT PHASE (démo : directement APPR)
     this._emitScreen();
   }
 
@@ -123,6 +124,12 @@ class DemoFlight extends EventEmitter {
     if (this.page === 'PERF_APPR') {
       const lines = Array(12).fill(' '.repeat(24));
       lines[0] = 's QNH   FLP RETR   FINAL';
+      // valeurs « saisies par le pilote » dans la démo
+      lines[1] = 'c1018    wF=146    gILS26L';
+      lines[2] = 's TEMP   SLT RETR    BARO';
+      lines[3] = 'c9°      wS=184     c[    ]';
+      lines[4] = 's MAG WIND  CLEAN   RADIO';
+      lines[5] = 'c250°/012  wO=207     c200';
       return `<display><title>         APPR           </title>${lines.map(L).join('')}<scratchpad></scratchpad></display>`;
     }
     return '<display><title>       MCDU MENU        </title><scratchpad></scratchpad></display>';

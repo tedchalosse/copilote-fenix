@@ -12,6 +12,7 @@ window.CopiloteVoice = (() => {
     'a p u start': 'apu start', 'start a p u': 'apu start', 'a p u off': 'apu off',
     'auto brake low': 'autobrake low', 'auto brake medium': 'autobrake medium', 'auto brake max': 'autobrake max',
     'activate approach phase': 'activate approach phase',
+    'check approach performance': 'check perf appr',
     'after start flow': 'after start flow', 'line up flow': 'line up flow',
     'after landing flow': 'after landing flow', 'shutdown flow': 'shutdown flow',
     'before start checklist': 'checklist before start', 'after start checklist': 'checklist after start',
