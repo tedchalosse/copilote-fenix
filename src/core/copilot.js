@@ -142,6 +142,16 @@ class Copilot extends EventEmitter {
               this.say(`${lvl} set`, ok ? `${fr} affiché au FCU` : 'Je n\'ai pas pu afficher l\'altitude : vérifie le FCU');
             },
           });
+        } else if (ft < (this.state.alt || 0) - 500 && this.phase === 'CRUISE' && this._tdAhead()) {
+          // descente autorisée avant le point de descente : niveau affiché, descente au T/D (comme un vrai équipage)
+          this.ask('atc-alt-' + ft, `Descend ${lvl}, set?`, `Le contrôle nous autorise ${fr}. Je l'affiche et je lance la descente au point de descente ?`, {
+            auto: a.atcAltitude !== false, valid: () => this.atcLat && Number(this.atcLat.clearedFt) === ft,
+            onYes: async () => {
+              const ok = await this.ac.setFcuAltitude(ft);
+              if (ok) this.flight.descentArmed = ft;
+              this.say(`${lvl} set, descent at top of descent`, ok ? `${fr} affiché : je lance la descente au point de descente` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
+            },
+          });
         } else {
           const up = ft > (this.state.alt || 0);
           this.ask('atc-alt-' + ft, `${up ? 'Climb' : 'Descend'} ${lvl}, set?`, `Le contrôle nous autorise ${fr}. Je l'affiche et j'engage la ${up ? 'montée' : 'descente'} ?`, {
@@ -519,7 +529,8 @@ class Copilot extends EventEmitter {
     if (p === 'DESCENT' || p === 'APPROACH') {
       if (this.crossed('alt', this.settings.transLevel, -1) && a.baro) {
         this.once('qnh', async () => {
-          const q = Math.round(s.slp);
+          const atcQnh = this.atc === 'atclat' && this.atcLat && Number(this.atcLat.arrQnh);
+          const q = Math.round(atcQnh && atcQnh > 900 && atcQnh < 1100 ? atcQnh : s.slp);
           const ok = await this.ac.setQnh(q);
           this.say(`Transition level, QNH ${spellDigits(q)} set`, ok ? `Niveau de transition : QNH ${q} affiché` : `QNH ${q} : vérifie l'affichage`);
         });
@@ -645,6 +656,11 @@ class Copilot extends EventEmitter {
     }
   }
 
+  _tdAhead() {
+    const td = this._mcduPublic().td;
+    return !!(td && td.mins !== null && td.mins > 0.5);
+  }
+
   _mcduLogic(s) {
     if (!this.settings.watchMcdu) return;
     const info = this._mcduPublic();
@@ -684,13 +700,20 @@ class Copilot extends EventEmitter {
         this.once(key + 'pre', () => {
           const nm = info.td.nm !== null ? `${info.td.nm} miles` : `${Math.round(info.td.mins)} minutes`;
           this.say(`Top of descent in ${nm}`, `Top of descent dans ${nm.replace('miles', 'NM')}`);
-          if (atc === 'atclat') this.info('Le contrôle va nous donner la descente : j\'afficherai le niveau dès qu\'il l\'autorise.');
+          if (atc === 'atclat') this.info(this.flight.descentArmed ? 'Descente déjà autorisée : je la lance au point de descente.' : 'Le contrôle va nous donner la descente : j\'afficherai le niveau dès qu\'il l\'autorise.');
           else if (atc !== 'autonome') this.info('Pense à demander la descente au contrôle.');
         });
       }
-      if (info.td.mins <= 0) this.once(key + 'now', () => this.say('Top of descent', 'Nous sommes au point de descente'));
+      if (info.td.mins <= 0) this.once(key + 'now', async () => {
+        if (this.flight.descentArmed) {
+          await this.ac.pushAltitude();
+          this.flight.descentArmed = null;
+          this.say('Top of descent, descending', 'Point de descente : descente gérée engagée');
+        } else this.say('Top of descent', 'Nous sommes au point de descente');
+      });
       if (info.td.mins <= -1.5 && s.vs > -300) this.once(key + 'late', () => {
         this.warn('We are past top of descent', 'On a dépassé le point de descente');
+        if (this.flight.descentArmed) { this.ac.pushAltitude(); this.flight.descentArmed = null; this.say('Descending', 'Descente gérée engagée'); return; }
         if (atc === 'atclat') this.ask('atc-descent', 'Request descent?', 'Je demande la descente au contrôle ?', { auto: a.stepClimb, valid: () => this.phase === 'CRUISE', onYes: () => this.requestAtc('descent') });
       });
     }

@@ -163,6 +163,12 @@ class Aircraft {
     return ok;
   }
 
+  // Bouton d'altitude du FCU poussé : descente (ou montée) gérée par l'avion.
+  async pushAltitude() {
+    const c = this.ctl('fcuAltitude');
+    return this.stepCounter(c.knob, c.push);
+  }
+
   async pullAltitude() {
     const c = this.ctl('fcuAltitude');
     return this.stepCounter(c.knob, c.pull);
