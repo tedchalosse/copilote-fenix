@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('copilote', {
   checklistAnswer: () => ipcRenderer.invoke('checklist:answer'),
   stopChecklist: () => ipcRenderer.invoke('checklist:stop'),
   updateSettings: (s) => ipcRenderer.invoke('settings:update', s),
+  cancelFlight: () => ipcRenderer.invoke('flight:cancel'),
   startDemo: () => ipcRenderer.invoke('demo:start'),
   stopDemo: () => ipcRenderer.invoke('demo:stop'),
   openLog: () => ipcRenderer.invoke('log:open'),

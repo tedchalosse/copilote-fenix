@@ -184,3 +184,22 @@ test('descente autorisée avant le T/D : niveau affiché, descente lancée au T/
   await new Promise((r) => setTimeout(r, 400));
   assert.strictEqual(demo.lv.S_FCU_ALTITUDE, knob0 - 1, 'bouton poussé au T/D (descente gérée)');
 });
+
+test('annuler le vol : tout repart de zéro, l\'ATC déjà traité n\'est pas refait', { timeout: 20000 }, async () => {
+  const { demo, co, said } = setup(true);
+  co.ask('q-test', 'Test?', 'Question de test', { auto: false, onYes: () => {} });
+  co.ask('q-test2', 'Test 2?', 'Deuxième question', { auto: false, onYes: () => {} });
+  co.flight.descentArmed = 10000;
+  co.atcLat = { app: 'ATC', clearedFt: 10000, squawk: '4743', lastAtc: null };
+  assert(co.pending && co.phase);
+  co.cancelFlight();
+  assert.strictEqual(co.pending, null); assert.strictEqual(co.queue.length, 0);
+  assert.strictEqual(co.phase, null); assert.deepStrictEqual(co.flight, {});
+  // nouveau vol : le copilote reprend une phase quand le simu envoie de nouveau des données
+  co.onState({ ias: 0, alt: 120, agl: 0, vs: 0, onGround: true, gs: 0, zulu: 50100, enginesRunning: 0, lv: demo.lv, slp: 1013 });
+  assert(co.phase, 'phase reprise');
+  const n = said.length;
+  co.setAtcLat({ app: 'ATC', clearedFt: 10000, squawk: '4743', lastAtc: null });
+  await new Promise((r) => setTimeout(r, 300));
+  assert(!said.slice(n).some((t) => /Squawk|10000|one zero thousand/i.test(String(t))), 'pas de geste ATC refait : ' + said.slice(n).join(' | '));
+});

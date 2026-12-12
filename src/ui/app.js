@@ -178,6 +178,20 @@ function showStatus(s) {
   d.textContent = s.demo ? 'Arrêter la démo' : 'Vol de démonstration';
   d.classList.toggle('on', !!s.demo);
 }
+// Annuler le vol : deux clics (le premier demande confirmation pendant 4 s)
+let cancelArmed = null;
+$('cancelBtn').addEventListener('click', async () => {
+  const b = $('cancelBtn');
+  if (!cancelArmed) {
+    b.textContent = 'Confirmer l’annulation ?'; b.classList.add('on');
+    cancelArmed = setTimeout(() => { cancelArmed = null; b.textContent = 'Annuler le vol'; b.classList.remove('on'); }, 4000);
+    return;
+  }
+  clearTimeout(cancelArmed); cancelArmed = null; b.textContent = 'Annuler le vol'; b.classList.remove('on');
+  await api.cancelFlight();
+  $('feed').innerHTML = '';
+  addBubble({ en: null, fr: 'Vol annulé : je repars de zéro et j’attends le prochain vol.', kind: 'info', t: Date.now() });
+});
 $('demoBtn').addEventListener('click', () => (status.demo ? api.stopDemo() : api.startDemo()));
 
 function showAtc(a) {

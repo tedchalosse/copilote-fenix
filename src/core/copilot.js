@@ -1018,6 +1018,31 @@ class Copilot extends EventEmitter {
     this._challenge();
   }
 
+  // Annuler le vol (bouton) : le copilote oublie tout le vol en cours (phase, questions, gestes prévus,
+  // checklist, infos du MCDU) et repart comme au démarrage, en attendant un simu stable.
+  // Ce que l'ATC a déjà donné (niveau, transpondeur, palier) est considéré comme traité.
+  cancelFlight() {
+    for (const k of Object.keys(this.timers)) { clearTimeout(this.timers[k]); clearInterval(this.timers[k]); }
+    this.timers = {};
+    this.queue = [];
+    if (this.pending) { this.pending = null; this.emit('pending', null); }
+    if (this.checklist) { this.checklist = null; this.emit('checklist', null); }
+    this.phase = null;
+    this.flight = {};
+    this.declined = {};
+    this.busy = false;
+    this.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
+    const st = this.atcLat;
+    this.atcHandledFt = st ? Number(st.clearedFt) : NaN;
+    this.atcHandledSquawk = st && st.squawk ? String(st.squawk).padStart(4, '0') : null;
+    this.atcHandledStep = st && st.stepOffer ? st.stepOffer.fl : undefined;
+    this.atcBusyUntil = 0;
+    this.log('--- Vol annulé : le copilote repart de zéro ---');
+    this.emit('phase', { phase: null, phaseFr: 'En attente du simulateur' });
+    this.emit('view', { gsx: this.gsx, view: this.view, phase: null, phaseFr: 'En attente du simulateur', state: this.state ? { ias: this.state.ias, alt: this.state.alt, agl: this.state.agl, vs: this.state.vs, gs: this.state.gs, onGround: this.state.onGround, title: this.state.title } : {} });
+    return true;
+  }
+
   stopChecklist() {
     if (!this.checklist) return;
     this.checklist = null;

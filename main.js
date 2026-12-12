@@ -303,6 +303,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('checklist:answer', () => copilot.checklistAnswer());
   ipcMain.handle('checklist:stop', () => copilot.stopChecklist());
   ipcMain.handle('settings:update', (_e, s) => copilot.updateSettings(s));
+  ipcMain.handle('flight:cancel', () => copilot.cancelFlight());
   ipcMain.handle('demo:start', () => startDemo());
   ipcMain.handle('demo:stop', () => stopDemo());
   ipcMain.handle('log:open', () => shell.showItemInFolder(logPath));
