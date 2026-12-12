@@ -26,13 +26,14 @@ const SIMVARS = [
   ['rev1', 'TURB ENG REVERSE NOZZLE PERCENT:1', 'percent'],
   ['spoilers', 'SPOILERS LEFT POSITION', 'percent over 100'],
   ['accel', 'ACCELERATION BODY Z', 'feet per second squared'],
-  ['xpdr', 'TRANSPONDER CODE:1', 'Bco16'],
 ];
 
 const DEF_STATE = 1;
 const DEF_TITLE = 2;
+const DEF_XPDR = 3;
 const REQ_STATE = 1;
 const REQ_TITLE = 2;
+const REQ_XPDR = 3;
 let nextTempDef = 100;
 
 class Sim extends EventEmitter {
@@ -48,7 +49,7 @@ class Sim extends EventEmitter {
     this._retry = null;
     this._stopped = false;
     this._writeDefs = new Map();
-    this._events = new Map();
+    this._simEvents = new Map();
   }
 
   setLvars(names) {
@@ -68,13 +69,15 @@ class Sim extends EventEmitter {
   }
 
   async _connect() {
-    if (this._stopped) return;
+    if (this._stopped || this.handle) return;
+    // une tentative qui ne répond pas (simu en plein chargement) n'en bloque pas d'autres : au bout de 30 s
+    // on en lance une nouvelle, et la première qui répond gagne (les suivantes sont refermées)
+    const slow = setTimeout(() => { if (!this.handle && !this._stopped) { this.log('SimConnect : le simulateur ne répond pas encore, nouvelle tentative'); this._connect(); } }, 30000);
     try {
-      // délai maximum : sinon une connexion bloquée (simu en chargement) ne serait jamais relancée
-      const { recvOpen, handle } = await Promise.race([
-        open('Copilote Fenix', Protocol.KittyHawk),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('pas de réponse du simulateur')), 15000)),
-      ]);
+      const { recvOpen, handle } = await open('Copilote Fenix', Protocol.KittyHawk);
+      clearTimeout(slow);
+      if (this._stopped || this.handle) { try { handle.close(); } catch {} return; }
+      clearTimeout(this._retry);
       this.handle = handle;
       this.log(`SimConnect connecté : ${recvOpen.applicationName}`);
       this._define();
@@ -88,9 +91,9 @@ class Sim extends EventEmitter {
       this._lastData = Date.now();
       const down = (why) => {
         if (this.handle !== handle) return;
+        this.handle = null; // avant close() : close() peut rappeler down()
         this.log('SimConnect déconnecté' + (why ? ' : ' + why : '') + ' — nouvel essai toutes les 5 s');
         try { handle.close(); } catch {}
-        this.handle = null;
         clearInterval(this._timer);
         this._setConnected(false);
         this._scheduleRetry();
@@ -102,6 +105,10 @@ class Sim extends EventEmitter {
       this._setConnected(true);
       this._timer = setInterval(() => this._request(), 250);
     } catch (e) {
+      clearTimeout(slow);
+      if (this.handle) return;
+      // simu pas lancé ou pas prêt : on réessaie, et on le note une fois par minute
+      if (Date.now() - (this._failAt || 0) > 60000) { this._failAt = Date.now(); this.log('SimConnect : pas de connexion (' + (e && e.message || e) + '), nouvel essai toutes les 5 s'); }
       this._setConnected(false);
       this._scheduleRetry();
     }
@@ -129,8 +136,11 @@ class Sim extends EventEmitter {
       h.addToDataDefinition(DEF_STATE, `L:${lv}`, 'number', SimConnectDataType.FLOAT64);
     }
     h.addToDataDefinition(DEF_TITLE, 'TITLE', null, SimConnectDataType.STRING256);
+    // transpondeur à part : si le simu refuse cette variable, le reste continue de marcher
+    h.addToDataDefinition(DEF_XPDR, 'TRANSPONDER CODE:1', 'Bco16', SimConnectDataType.FLOAT64);
+    this.xpdr = undefined;
     this._titleCounter = 0;
-    this._events = new Map(); // à refaire après chaque reconnexion
+    this._simEvents = new Map(); // à refaire après chaque reconnexion
     this._writeDefs = new Map(); // idem pour les écritures de variables L:
   }
 
@@ -140,6 +150,7 @@ class Sim extends EventEmitter {
     if (this._gotData && Date.now() - this._lastData > 20000 && this._down) { this._gotData = false; this._down('plus de données depuis 20 s'); return; }
     try {
       this.handle.requestDataOnSimObject(REQ_STATE, DEF_STATE, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE);
+      if (this._titleCounter % 4 === 0) this.handle.requestDataOnSimObject(REQ_XPDR, DEF_XPDR, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE);
       if (this._titleCounter++ % 20 === 0) {
         this.handle.requestDataOnSimObject(REQ_TITLE, DEF_TITLE, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE);
       }
@@ -153,6 +164,7 @@ class Sim extends EventEmitter {
       this.title = d.data.readString256();
       return;
     }
+    if (d.requestID === REQ_XPDR) { this.xpdr = d.data.readFloat64(); return; }
     if (d.requestID !== REQ_STATE) return;
     this._lastData = Date.now(); this._gotData = true;
     const s = {};
@@ -163,6 +175,7 @@ class Sim extends EventEmitter {
     s.parkBrake = s.parkBrake > 0.5;
     s.enginesRunning = (s.eng1 > 0.5 ? 1 : 0) + (s.eng2 > 0.5 ? 1 : 0);
     s.title = this.title;
+    s.xpdr = this.xpdr;
     s.t = Date.now();
     this.state = s;
     this.emit('state', s);
@@ -185,11 +198,11 @@ class Sim extends EventEmitter {
   // Événement standard du simulateur (ex. XPNDR_SET pour le code transpondeur, en BCD).
   sendEvent(name, value) {
     if (!this.handle) throw new Error('simulateur non connecté');
-    let id = this._events.get(name);
+    let id = this._simEvents.get(name);
     if (id === undefined) {
-      id = 500 + this._events.size;
+      id = 500 + this._simEvents.size;
       this.handle.mapClientEventToSimEvent(id, name);
-      this._events.set(name, id);
+      this._simEvents.set(name, id);
     }
     this.handle.transmitClientEvent(SimConnectConstants.OBJECT_ID_USER, id, value, 1, EventFlag.EVENT_FLAG_GROUPID_IS_PRIORITY);
   }
