@@ -306,6 +306,10 @@ app.whenReady().then(async () => {
       const { autoUpdater } = require('electron-updater');
       autoUpdater.on('update-downloaded', (i) => { log(`Mise à jour ${i.version} téléchargée`); send('update', { version: i.version }); });
       autoUpdater.on('error', (e) => log('Mise à jour : ' + (e && e.message ? e.message.split('\n')[0] : e)));
+      // versions test : seulement si « Recevoir les versions test » est coché (les autres pilotes ne les voient pas)
+      const channel = () => { const t = !!copilot.settings.testChannel; autoUpdater.allowPrerelease = t; autoUpdater.channel = t ? 'test' : 'latest'; autoUpdater.allowDowngrade = false; };
+      channel();
+      setInterval(channel, 60000);
       autoUpdater.checkForUpdates().catch(() => {});
       setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 4 * 3600000);
       ipcMain.handle('install-update', () => autoUpdater.quitAndInstall());

@@ -29,8 +29,21 @@ jobs:
           V=$(node -p "require('./package.json').version")
           node build-res/release-notes.js > notes.md
           if gh release view "v$V" >/dev/null 2>&1; then echo "La release v$V existe déjà."; exit 0; fi
-          # nom fixe : « releases/latest/download/Copilote-Fenix-Setup.exe » donne toujours la dernière version
-          cp "dist/Copilote-Fenix-Setup-$V.exe" dist/Copilote-Fenix-Setup.exe
-          gh release create "v$V" --draft --title "Copilote Fenix $V" --notes-file notes.md \
-            "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/Copilote-Fenix-Setup.exe dist/latest.yml
-          gh release edit "v$V" --draft=false --latest
+          ls dist/*.yml
+          case "$V" in
+            *-*)
+              [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+              # VERSION TEST (ex. 0.1.0-test.1) : publiée en « pré-version », reçue seulement par ceux qui ont coché
+              # « Recevoir les versions test » ; les pilotes en version officielle ne la voient pas.
+              gh release create "v$V" --prerelease --title "Copilote Fenix $V (test)" --notes-file notes.md \
+                "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/*.yml
+              ;;
+            *)
+              # VERSION OFFICIELLE : nom fixe « releases/latest/download/Copilote-Fenix-Setup.exe » = toujours la dernière
+              cp "dist/Copilote-Fenix-Setup-$V.exe" dist/Copilote-Fenix-Setup.exe
+              cp dist/latest.yml dist/test.yml   # ceux qui suivent les versions test reçoivent aussi les officielles
+              gh release create "v$V" --draft --title "Copilote Fenix $V" --notes-file notes.md \
+                "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/Copilote-Fenix-Setup.exe dist/latest.yml dist/test.yml
+              gh release edit "v$V" --draft=false --latest
+              ;;
+          esac

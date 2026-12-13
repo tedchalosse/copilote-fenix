@@ -30,6 +30,7 @@ const DEFAULT_SETTINGS = {
   sSpeed: 210,
   approachPhaseNm: 15,
   watchMcdu: true,
+  testChannel: /-/.test(require('../../package.json').version), // recevoir les versions test
   sounds: true,
   voice: { enabled: false, mode: 'key', shortcut: 'Ctrl+Alt+C' },
   speech: { enabled: true, voice: 'fr-FR-RemyMultilingualNeural', key: '', region: 'francecentral' },

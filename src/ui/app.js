@@ -215,6 +215,7 @@ function fillSettings(s) {
   $('timeoutVal').textContent = `${s.timeoutSec} s`;
   document.querySelectorAll('[data-auto]').forEach((c) => { c.checked = !!s.auto[c.dataset.auto]; });
   $('sWatchMcdu').checked = !!s.watchMcdu;
+  $('sTestChannel').checked = !!s.testChannel;
   $('sApu').checked = !!s.apuAfterLanding;
   $('sTA').value = s.transAlt; $('sTL').value = s.transLevel;
   $('sToFlaps').value = s.takeoffFlaps; $('sLdgFlaps').value = s.landingFlaps; $('sAb').value = s.autobrakeLanding;
@@ -243,6 +244,7 @@ $('sTimeout').addEventListener('input', (e) => { $('timeoutVal').textContent = `
 $('sTimeout').addEventListener('change', (e) => upd({ timeoutSec: Number(e.target.value) }));
 document.querySelectorAll('[data-auto]').forEach((c) => c.addEventListener('change', () => upd({ auto: { [c.dataset.auto]: c.checked } })));
 $('sWatchMcdu').addEventListener('change', (e) => upd({ watchMcdu: e.target.checked }));
+$('sTestChannel').addEventListener('change', (e) => upd({ testChannel: e.target.checked }));
 $('sApu').addEventListener('change', (e) => upd({ apuAfterLanding: e.target.checked }));
 [['sTA', 'transAlt'], ['sTL', 'transLevel'], ['sApprNm', 'approachPhaseNm'], ['sF', 'fSpeed'], ['sS', 'sSpeed']].forEach(([id, key]) =>
   $(id).addEventListener('change', (e) => { const n = Number(e.target.value); if (Number.isFinite(n) && n > 0) upd({ [key]: n }); }));

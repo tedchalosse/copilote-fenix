@@ -1,8 +1,9 @@
 [
   {
-    "version": "0.5.4-test",
+    "version": "0.6.0-test.1",
     "date": "2026-12-13",
     "added": [
+      "Réglage « Recevoir les versions test » : mises à jour en avant-première pour les essais",
       "Mises à jour intégrées : l'appli installée vérifie les nouvelles versions et propose de redémarrer pour les installer",
       "Liste des nouveautés dans les Réglages",
       "Fin du repoussage GSX détectée dès que le tracteur se détache",
