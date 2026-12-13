@@ -305,3 +305,47 @@ test('départ sans V1 disponible avant Rotate', () => {
   roll(146);
   assert.deepStrictEqual(calls(), ['One hundred knots', 'Rotate']);
 });
+
+test('les feux du départ attendent la clairance de roulage et la fin du repoussage', async () => {
+  const { demo, co, writes } = setup(false);
+  const nose = 'S_OH_EXT_LT_NOSE', turnoff = 'S_OH_EXT_LT_RWY_TURNOFF';
+  const lightWrites = () => writes.filter(([key]) => key === nose || key === turnoff);
+  const refresh = async () => {
+    co.onState({ ...co.state, lv: demo.lv });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  co.updateSettings({ auto: { gsx: false } });
+  await co.cmd('after start flow');
+  assert.deepStrictEqual(lightWrites(), [], 'After Start sans clairance de roulage');
+  co.setAtcLat({ phase: 'push' });
+  await refresh();
+  assert.deepStrictEqual(lightWrites(), [], 'autorisation de repoussage seulement');
+
+  demo.lv.FSDT_GSX_DEPARTURE_STATE = 5;
+  demo.lv.FSDT_GSX_PUSHBACK_STATUS = 8;
+  co.setAtcLat({ phase: 'taxi', lastAtc: { at: 1, station: 'Paris Sol', text: 'Roulez point d’arrêt piste 26 droite' } });
+  await refresh();
+  assert.deepStrictEqual(lightWrites(), [], 'clairance en cours de transmission et tracteur attelé');
+  co.atcBusyUntil = 0;
+  await refresh();
+  assert.deepStrictEqual(lightWrites(), [], 'le tracteur est encore attelé');
+
+  demo.lv.FSDT_GSX_DEPARTURE_STATE = 6;
+  demo.lv.FSDT_GSX_PUSHBACK_STATUS = 10;
+  await refresh();
+  await refresh();
+  assert.deepStrictEqual(lightWrites(), [[nose, 1], [turnoff, 1]], 'allumage une seule fois après détachement');
+  assert.strictEqual(co.state.gs, 0, 'les feux sont déjà allumés à l’arrêt');
+});
+
+test('la clairance confirmée manuellement allume les feux sans liaison ATC', async () => {
+  const { demo, co } = setup(false);
+  co.updateSettings({ auto: { lights: false } });
+  co.setAtcLat({ phase: 'taxi' });
+  co.onState(co.state);
+  assert.strictEqual(demo.lv.S_OH_EXT_LT_RWY_TURNOFF, 0, 'automatisation des feux désactivée');
+  co.setAtcLat(null);
+  await co.cmd('taxi clearance received');
+  assert.strictEqual(demo.lv.S_OH_EXT_LT_NOSE, 1);
+  assert.strictEqual(demo.lv.S_OH_EXT_LT_RWY_TURNOFF, 1);
+});

@@ -13,6 +13,7 @@ window.CopiloteVoice = (() => {
     'auto brake low': 'autobrake low', 'auto brake medium': 'autobrake medium', 'auto brake max': 'autobrake max',
     'activate approach phase': 'activate approach phase',
     'check approach performance': 'check perf appr',
+    'taxi clearance received': 'taxi clearance received',
     'after start flow': 'after start flow', 'line up flow': 'line up flow',
     'after landing flow': 'after landing flow', 'shutdown flow': 'shutdown flow',
     'before start checklist': 'checklist before start', 'after start checklist': 'checklist after start',

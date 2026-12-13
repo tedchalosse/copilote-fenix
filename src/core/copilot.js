@@ -385,6 +385,10 @@ class Copilot extends EventEmitter {
     this._updatePhase(s);
     if (!this.paused) this._phaseLogic(s);
     if (!this.paused) this._gsxLogic(prevGsx, this.gsx, s);
+    if (this.settings.auto.lights && this.atc === 'atclat' && this.atcLat?.phase === 'taxi' &&
+        Date.now() >= (this.atcBusyUntil || 0)) {
+      this.departureTaxiLights().catch(e => this.log('Feux de roulage : ' + e.message));
+    }
     if (!this.paused && this.flight.apuWantBleed && this.view.apuAvail && s.onGround) {
       this.flight.apuWantBleed = false;
       if (!this.view.apuBleed) this.ac.set('apuBleed', 'on').then(() => this.say('APU available, APU bleed on', 'APU disponible, APU bleed ouvert'));
@@ -487,11 +491,11 @@ class Copilot extends EventEmitter {
     const a = this.settings.auto;
     if (p === 'TAXI_OUT' && old === 'PARKED') {
       // on garde ce qui concerne le départ (repoussage GSX, QNH du départ, after start flow)
-      const keep = ['taxiFlowDone', 'pushSeen', 'pushEnded', 'depBaro', 'beforePushDone', 'apuDepDone'];
+      const keep = ['taxiLights', 'taxiFlowDone', 'pushSeen', 'pushEnded', 'depBaro', 'beforePushDone', 'apuDepDone'];
       const taxiFlowDone = !!this.flight.taxiFlowDone;
       this.flight = Object.fromEntries(keep.filter((k) => k in this.flight).map((k) => [k, this.flight[k]]));
       this.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
-      if (a.flows && !taxiFlowDone) this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (volets, spoilers, autobrake MAX, phare de roulage) ?', { onYes: () => this.flowTaxi() });
+      if (a.flows && !taxiFlowDone) this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (volets, spoilers, autobrake MAX) ?', { onYes: () => this.flowTaxi() });
     }
     if (p === 'TAKEOFF') {
       // Réarmer aussi après un décollage interrompu sans retour au parking.
@@ -507,7 +511,7 @@ class Copilot extends EventEmitter {
     if (p === 'TAXI_IN' && a.flows && this.flight.realLanding) {
       this.ask('after-landing-flow', 'After landing flow?', 'Je fais la procédure après atterrissage ?', { onYes: () => this.flowAfterLanding() });
     }
-    if (p === 'PARKED') { this.flight.taxiFlowDone = false; this.flight.beforePushDone = false; this.flight.apuDepDone = false; this.flight.pushSeen = false; this.flight.pushEnded = false; }
+    if (p === 'PARKED') { delete this.flight.taxiLights; this.flight.taxiFlowDone = false; this.flight.beforePushDone = false; this.flight.apuDepDone = false; this.flight.pushSeen = false; this.flight.pushEnded = false; }
     if (p === 'PARKED' && old === 'TAXI_IN' && a.flows && this.flight.realLanding) {
       this.ask('shutdown-flow', 'Shutdown flow?', 'Je fais la procédure d\'arrêt (seat belts, beacon, phares) ?', { onYes: () => this.flowShutdown() });
     }
@@ -883,9 +887,8 @@ class Copilot extends EventEmitter {
   }
 
   // ---------- GSX ----------
-  _gsxPushing() {
-    const d = this.gsx.departure;
-    return d === 4 || d === 5 || d === 7 || this.gsx.pushStatus > 0;
+  _gsxPushing(g = this.gsx) {
+    return g.departure === 4 || g.departure === 5 || g.departure === 7 || (g.pushStatus > 0 && g.pushStatus < 10);
   }
 
   _gsxLogic(prev, g, s) {
@@ -914,14 +917,13 @@ class Copilot extends EventEmitter {
     // Fin du repoussage : GSX passe en « terminé » (6), OU le service quitte « demandé / en cours »
     // pour un autre état, OU le tracteur se détache (statut de repoussage qui revient à 0).
     // statut du tracteur : 1 à 9 = demande, attelage, poussée ; 10 et 11 = tracteur détaché qui s'en va (on peut rouler)
-    const pushing = (x) => x.departure === 4 || x.departure === 5 || x.departure === 7 || (x.pushStatus > 0 && x.pushStatus < 10);
-    if (pushing(g)) this.flight.pushSeen = true;
-    if (this.flight.pushSeen && !this.flight.pushEnded && !pushing(g) && (pushing(prev) || went('departure', 6))) {
+    if (this._gsxPushing(g)) this.flight.pushSeen = true;
+    if (this.flight.pushSeen && !this.flight.pushEnded && !this._gsxPushing(g) && (this._gsxPushing(prev) || went('departure', 6))) {
       this.flight.pushEnded = true;
       this.log(`GSX : fin du repoussage détectée (départ ${prev.departure} → ${g.departure}, tracteur ${prev.pushStatus} → ${g.pushStatus})`);
       this.say('Pushback complete', 'GSX : repoussage terminé');
       if ((this.phase === 'PARKED' || this.phase === 'TAXI_OUT') && a.flows && !this.flight.taxiFlowDone) {
-        this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (volets, spoilers, autobrake MAX, phare de roulage) ?', {
+        this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (volets, spoilers, autobrake MAX) ?', {
           valid: () => this.phase === 'PARKED' || this.phase === 'TAXI_OUT',
           onYes: () => { this.flight.taxiFlowDone = true; return this.flowTaxi(); },
         });
@@ -975,19 +977,37 @@ class Copilot extends EventEmitter {
   }
 
   // ---------- procédures (flows) ----------
+  async departureTaxiLights(manual = false) {
+    const ready = this.state?.onGround && this.state.enginesRunning > 0 && !this.paused &&
+      ['PARKED', 'TAXI_OUT'].includes(this.phase) && !this._gsxPushing();
+    if (!ready) {
+      if (manual) this.info('Feux de roulage disponibles au départ, moteur en marche et repoussage terminé.');
+      return;
+    }
+    const previous = this.flight.taxiLights;
+    if (previous?.pending || (previous && !manual)) return;
+    const action = { pending: true };
+    this.flight.taxiLights = action;
+    try {
+      const nose = await this.ac.set('noseLight', 'taxi');
+      const turnoff = await this.ac.set('rwyTurnoff', 'on');
+      if (nose && turnoff) this.info('Feux de roulage : NOSE sur TAXI, RWY TURN OFF allumés.');
+      else this.warn('Check taxi lights', 'Vérifie les feux de roulage sur l’overhead.');
+    } finally { action.pending = false; }
+  }
+
   async flowTaxi() {
     const s = this.settings;
     if (!this.view.seatbelts) await this.ac.set('seatbelts', 'on');
     await this.ac.set('flaps', s.takeoffFlaps);
     await this.ac.set('spoilers', 'armed');
     await this.ac.pulse('autobrakeMax');
-    await this.ac.set('noseLight', 'taxi');
     if (this.state && this.state.enginesRunning === 2 && this.view.apuMaster) {
       await this.ac.set('apuBleed', 'off');
       await wait(1500);
       await this.ac.set('apuMaster', 'off');
     }
-    this.say(`Flaps ${FLAP_WORDS[s.takeoffFlaps]}, ground spoilers armed, autobrake max`, `Volets ${s.takeoffFlaps}, spoilers armés, autobrake MAX, phare de roulage. Checklist « Before takeoff » quand tu veux.`);
+    this.say(`Flaps ${FLAP_WORDS[s.takeoffFlaps]}, ground spoilers armed, autobrake max`, `Volets ${s.takeoffFlaps}, spoilers armés, autobrake MAX. Checklist « Before takeoff » quand tu veux.`);
   }
 
   async flowLineUp(fromTakeoff = false) {
@@ -1076,6 +1096,7 @@ class Copilot extends EventEmitter {
     if (c === 'autobrake max') { await this.ac.pulse('autobrakeMax'); return this.say('Autobrake max', 'Autobrake MAX'); }
     if (c === 'activate approach phase' || c === 'approach phase') return this.activateApproachPhase();
     if (c === 'check perf appr' || c === 'check approach performance' || c === 'check perf') return this.checkPerfAppr();
+    if (c === 'taxi clearance received') return this.departureTaxiLights(true);
     if (c === 'taxi flow' || c === 'after start flow') return this.flowTaxi();
     if (c === 'line up flow' || c === 'before takeoff flow' || c === 'lineup flow') return this.flowLineUp(false);
     if (c === 'after landing flow') return this.flowAfterLanding();

@@ -1,7 +1,7 @@
 name: Publier une version
 on:
   push:
-    branches: ['test-paliers-0.6.0-test.4']
+    branches: ['test-feux-roulage-0.6.0-test.5']
 permissions:
   contents: write
 jobs:
@@ -15,7 +15,7 @@ jobs:
       - name: Vérifier la préversion
         shell: bash
         run: |
-          test "$(node -p "require('./package.json').version")" = "0.6.0-test.4"
+          test "$(node -p "require('./package.json').version")" = "0.6.0-test.5"
       - name: Installer les dépendances
         run: npm ci
       - name: Tests
