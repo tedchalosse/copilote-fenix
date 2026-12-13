@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.6.0-test.2",
+    "date": "2026-12-13",
+    "added": [
+      "Au chargement, le copilote attend de reconnaître le Fenix et vérifie que les données de vol sont cohérentes avant de passer en montée.",
+      "Le journal indique la vitesse mesurée et les valeurs V1, VR et V2 au début du décollage et lors des annonces V1 et Rotate.",
+      "Les annonces sont réarmées après un décollage interrompu. Une V1 reçue trop tard ne déclenche plus d’annonce après Rotate."
+    ],
+    "removed": []
+  },
+  {
     "version": "0.6.0-test.1",
     "date": "2026-12-13",
     "added": [

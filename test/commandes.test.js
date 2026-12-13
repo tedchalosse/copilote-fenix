@@ -236,3 +236,72 @@ test('altimètres : le copilote recoupe celui du commandant', { timeout: 40000 }
   await co.crossCheckBaro('qnh', 1022);
   assert(/Ton altimètre affiche QNH 1013, le QNH est 1022/.test(frs[frs.length - 1]), frs[frs.length - 1]);
 });
+
+test('chargement du Fenix au-dessus du niveau de la mer', () => {
+  const { co } = setup(false);
+  co.phase = null;
+  co.settleMs = 8000;
+  const frame = { ...co.state, onGround: false, alt: 1500, agl: 0, ias: 0 };
+  const stable = (s) => {
+    co.onState(s);
+    co.timers.hold_init = Date.now() - 9000;
+    co.onState(s);
+  };
+  stable(frame);
+  assert.strictEqual(co.phase, null);
+  co.paused = true;
+  stable({ ...frame, agl: 1200, ias: 200 });
+  assert.strictEqual(co.phase, null);
+  co.paused = false;
+  stable({ ...frame, onGround: true });
+  assert.strictEqual(co.phase, 'PARKED');
+});
+
+function departure(v1, vr) {
+  const { co, said } = setup(false);
+  const logs = [];
+  co.log = (line) => logs.push(line);
+  co.flowLineUp = () => {};
+  co.phase = 'TAXI_OUT';
+  const lv = { ...co.state.lv, N_MISC_PERF_TO_V1: v1, N_MISC_PERF_TO_VR: vr };
+  const roll = (ias) => co.onState({ ...co.state, lv, n1_1: 90, n1_2: 90, gs: ias, ias });
+  const calls = () => said.filter(x => ['One hundred knots', 'V1', 'Rotate'].includes(x));
+  roll(50);
+  return { co, lv, roll, calls, logs };
+}
+
+test('départ avec V1 et VR égales puis nouvelle tentative', () => {
+  const { co, roll, calls, logs } = departure(142, 142);
+  roll(141);
+  assert.deepStrictEqual(calls(), ['One hundred knots']);
+  roll(142);
+  roll(143);
+  const expected = ['One hundred knots', 'V1', 'Rotate'];
+  assert.deepStrictEqual(calls(), expected);
+  assert.ok(logs.some(l => l.includes('Seuil Rotate | IAS=142.0 kt, V1=142, VR=142')));
+  co.phaseSince -= 6000;
+  roll(20);
+  assert.strictEqual(co.phase, 'TAXI_OUT');
+  roll(60);
+  roll(142);
+  assert.deepStrictEqual(calls(), [...expected, ...expected]);
+});
+
+test('départ avec seuils distincts et saut de mesure', () => {
+  const { roll, calls } = departure(140, 145);
+  roll(140);
+  assert.deepStrictEqual(calls(), ['One hundred knots', 'V1']);
+  roll(145);
+  assert.deepStrictEqual(calls(), ['One hundred knots', 'V1', 'Rotate']);
+  const other = departure(140, 145);
+  other.roll(146);
+  assert.deepStrictEqual(other.calls(), calls());
+});
+
+test('départ sans V1 disponible avant Rotate', () => {
+  const { roll, lv, calls } = departure(0, 145);
+  roll(145);
+  lv.N_MISC_PERF_TO_V1 = 140;
+  roll(146);
+  assert.deepStrictEqual(calls(), ['One hundred knots', 'Rotate']);
+});

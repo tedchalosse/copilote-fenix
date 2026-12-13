@@ -346,11 +346,17 @@ class Copilot extends EventEmitter {
     const jump = this.prev && (Math.abs((s.alt || 0) - (this.prev.alt || 0)) > 3000 || (s.onGround !== this.prev.onGround && Math.abs((s.alt || 0) - (this.prev.alt || 0)) > 1000));
     if (jump && this.phase) { this.log('Saut de position (chargement ou téléportation) : je reprends la phase de vol à zéro.'); this.phase = null; this.flight = {}; delete this.timers.hold_init; }
     if (!this.phase) {
-      const steady = this.prev && s.onGround === this.prev.onGround && Math.abs((s.alt || 0) - (this.prev.alt || 0)) < 200 && !(s.alt === 0 && s.ias === 0 && !s.onGround);
-      if (this.settleMs > 0 && !this._hold('init', steady, this.settleMs)) {
+      // Pendant le chargement, MSFS peut signaler un avion immobile en l'air à une altitude non nulle.
+      const plausible = !this.paused && Number.isFinite(s.alt) &&
+        (s.onGround === true || (s.onGround === false && s.agl > 30 && s.ias > 80));
+      const steady = plausible && this.prev && s.onGround === this.prev.onGround &&
+        Math.abs(s.alt - this.prev.alt) < 200;
+      if (this.settleMs > 0 ? !this._hold('init', steady, this.settleMs) : !plausible) {
         this.emit('view', { gsx: this.gsx, view: this.view, phase: null, phaseFr: 'En attente du simulateur', state: { ias: s.ias, alt: s.alt, agl: s.agl, vs: s.vs, gs: s.gs, onGround: s.onGround, title: s.title } });
         return;
       }
+      delete this.timers.hold_init;
+      this.log(`Initialisation : sol=${s.onGround}, IAS=${s.ias} kt, AGL=${s.agl} ft, altitude=${s.alt} ft`);
       this._initPhase(s);
     }
     if (!s.onGround) delete this.timers.hold_gnd;
@@ -468,8 +474,12 @@ class Copilot extends EventEmitter {
       if (a.flows && !taxiFlowDone) this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (volets, spoilers, autobrake MAX, phare de roulage) ?', { onYes: () => this.flowTaxi() });
     }
     if (p === 'TAKEOFF') {
+      // Réarmer aussi après un décollage interrompu sans retour au parking.
+      for (const key of ['c100', 'cv1', 'cvr']) delete this.flight[key];
       this.flight.takeoffT = Date.now();
-      if (!this.view.v1) this.info('Je ne trouve pas de V1 dans le MCDU : pas d\'annonce V1 / Rotate.');
+      this._logSpeeds('Début du décollage', this.state);
+      const missing = [!this.view.v1 && 'V1', !this.view.vr && 'VR'].filter(Boolean);
+      if (missing.length) this.info(`En attente des vitesses du Fenix (${missing.join(', ')}).`);
       if (this.view.landingLights !== 'on') this.flowLineUp(true);
     }
     if (p === 'DESCENT') this.info('Début de descente.');
@@ -496,6 +506,11 @@ class Copilot extends EventEmitter {
     return dir > 0 ? a < level && b >= level : a > level && b <= level;
   }
 
+  _logSpeeds(label, s) {
+    const { v1, vr, v2 } = this.view;
+    this.log(`${label} | IAS=${s.ias.toFixed(1)} kt, V1=${v1 || '?'}, VR=${vr || '?'}, V2=${v2 || '?'}`);
+  }
+
   _phaseLogic(s) {
     const v = this.view;
     const a = this.settings.auto;
@@ -503,8 +518,15 @@ class Copilot extends EventEmitter {
 
     if (p === 'TAKEOFF') {
       if (s.ias >= 100) this.once('c100', () => this.say('One hundred knots', '100 nœuds'));
-      if (v.v1 > 0 && s.ias >= v.v1) this.once('cv1', () => this.say('V1', 'Vitesse de décision'));
-      if (v.vr > 0 && s.ias >= v.vr) this.once('cvr', () => this.say('Rotate', 'Rotation'));
+      // Ne pas retarder Rotate si les deux seuils sont franchis sur la même mesure.
+      if (!this.flight.cvr && v.v1 > 0 && s.ias >= v.v1) this.once('cv1', () => {
+        this._logSpeeds('Seuil V1', s);
+        this.say('V1', 'Vitesse de décision');
+      });
+      if (v.vr > 0 && s.ias >= v.vr) this.once('cvr', () => {
+        this._logSpeeds('Seuil Rotate', s);
+        this.say('Rotate', 'Rotation');
+      });
     }
 
     if (p === 'CLIMB') {

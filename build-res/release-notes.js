@@ -7,5 +7,5 @@ const e = all.find((x) => x.version === v) || all.find((x) => String(x.version).
 const out = ['## Copilote Fenix ' + v, ''];
 if (e.added.length) out.push('### Ajouté', ...e.added.map((s) => '- ' + s), '');
 if (e.removed.length) out.push('### Retiré', ...e.removed.map((s) => '- ' + s), '');
-out.push('Télécharger : **Copilote-Fenix-Setup.exe** ci-dessous.');
+out.push(`Télécharger **Copilote-Fenix-Setup-${v}.exe** ci-dessous.`);
 console.log(out.join('\n'));

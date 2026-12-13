@@ -1,10 +1,7 @@
-# Publie une version : fabrique l'installateur et crée la release GitHub (les mises à jour automatiques la récupèrent).
-# Se lance quand on pousse un tag « v1.0.0 », ou à la main (onglet Actions).
 name: Publier une version
 on:
   push:
-    tags: ['v*']
-  workflow_dispatch:
+    branches: ['test-depart-0.6.0-test.2']
 permissions:
   contents: write
 jobs:
@@ -15,6 +12,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Vérifier la préversion
+        shell: bash
+        run: |
+          test "$(node -p "require('./package.json').version")" = "0.6.0-test.2"
       - name: Installer les dépendances
         run: npm ci
       - name: Tests
@@ -30,20 +31,6 @@ jobs:
           node build-res/release-notes.js > notes.md
           if gh release view "v$V" >/dev/null 2>&1; then echo "La release v$V existe déjà."; exit 0; fi
           ls dist/*.yml || true
-          case "$V" in
-            *-*)
-              [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
-              # VERSION TEST (ex. 0.1.0-test.1) : publiée en « pré-version », reçue seulement par ceux qui ont coché
-              # « Recevoir les versions test » ; les pilotes en version officielle ne la voient pas.
-              gh release create "v$V" --prerelease --title "Copilote Fenix $V (test)" --notes-file notes.md \
-                "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/latest.yml dist/test.yml
-              ;;
-            *)
-              # VERSION OFFICIELLE : nom fixe « releases/latest/download/Copilote-Fenix-Setup.exe » = toujours la dernière
-              cp "dist/Copilote-Fenix-Setup-$V.exe" dist/Copilote-Fenix-Setup.exe
-              cp dist/latest.yml dist/test.yml   # ceux qui suivent les versions test reçoivent aussi les officielles
-              gh release create "v$V" --draft --title "Copilote Fenix $V" --notes-file notes.md \
-                "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/Copilote-Fenix-Setup.exe dist/latest.yml dist/test.yml
-              gh release edit "v$V" --draft=false --latest
-              ;;
-          esac
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          [ -f dist/latest.yml ] || cp dist/test.yml dist/latest.yml
+          gh release create "v$V" --prerelease --latest=false --target "$GITHUB_SHA" --title "Copilote Fenix $V (test)" --notes-file notes.md "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/latest.yml dist/test.yml
