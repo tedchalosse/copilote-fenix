@@ -29,7 +29,7 @@ jobs:
           V=$(node -p "require('./package.json').version")
           node build-res/release-notes.js > notes.md
           if gh release view "v$V" >/dev/null 2>&1; then echo "La release v$V existe déjà."; exit 0; fi
-          ls dist/latest.yml dist/test.yml
+          ls dist/*.yml || true
           case "$V" in
             *-*)
               [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
