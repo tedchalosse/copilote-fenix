@@ -9,9 +9,10 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test test/mcdu.test.js test/commandes.test.js test/atc-lat.test.js test/voix.test.js test/demo-flight.test.js test/sim.test.js",
-    "dist": "electron-builder --win nsis"
+    "dist": "electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
+    "electron-updater": "^6.6.2",
     "node-simconnect": "4.2.1",
     "vosk-browser": "0.0.8",
     "ws": "8.18.3"
@@ -54,7 +55,16 @@
       "installerLanguages": [
         "fr_FR"
       ],
-      "language": "1036"
-    }
+      "language": "1036",
+      "createStartMenuShortcut": true,
+      "artifactName": "Copilote-Fenix-Setup-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "tedchalosse",
+        "repo": "copilote-fenix"
+      }
+    ]
   }
 }

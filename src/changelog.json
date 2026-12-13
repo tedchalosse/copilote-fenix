@@ -1,0 +1,30 @@
+[
+  {
+    "version": "0.5.4-test",
+    "date": "2026-12-13",
+    "added": [
+      "Mises à jour intégrées : l'appli installée vérifie les nouvelles versions et propose de redémarrer pour les installer",
+      "Liste des nouveautés dans les Réglages",
+      "Fin du repoussage GSX détectée dès que le tracteur se détache",
+      "Altimètres comme au vrai : le copilote règle le sien et recoupe celui du commandant (départ, transition, arrivée)",
+      "Contrôle de la page PERF APPR remplie par le pilote, comparée à l'ATIS de l'arrivée",
+      "Bouton « Annuler le vol »",
+      "Phase d'approche décochée : simple rappel au point de décélération"
+    ],
+    "removed": [
+      "Le copilote ne règle plus l'altimètre du commandant (option « Régler aussi TON altimètre » pour revenir comme avant)"
+    ]
+  },
+  {
+    "version": "0.4.x-test",
+    "date": "2026-12-12",
+    "added": [
+      "Profil Fenix A320 : annonces de décollage et d'atterrissage, gestes automatiques, checklists à deux voix",
+      "Lecture du MCDU : point de descente, paliers, phase d'approche",
+      "Liaison GSX (avitaillement, embarquement, repoussage) et APU au départ",
+      "Liaison avec l'ATC Les Ailes Tricolores (niveaux autorisés, transpondeur, demandes de palier) et avec Beyond ATC",
+      "Voix Azure de l'ATC, ordres par boutons et à la voix"
+    ],
+    "removed": []
+  }
+]

@@ -298,6 +298,19 @@ app.whenReady().then(async () => {
   setInterval(detectBeyond, 20000);
 
   ipcMain.handle('cmd', (_e, c) => copilot.cmd(c));
+  ipcMain.handle('changelog', () => { try { return require('./src/changelog.json'); } catch (e) { return []; } });
+
+  // mises à jour : l'appli installée vérifie les nouvelles versions publiées sur GitHub (au lancement puis toutes les 4 h)
+  if (app.isPackaged) {
+    try {
+      const { autoUpdater } = require('electron-updater');
+      autoUpdater.on('update-downloaded', (i) => { log(`Mise à jour ${i.version} téléchargée`); send('update', { version: i.version }); });
+      autoUpdater.on('error', (e) => log('Mise à jour : ' + (e && e.message ? e.message.split('\n')[0] : e)));
+      autoUpdater.checkForUpdates().catch(() => {});
+      setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 4 * 3600000);
+      ipcMain.handle('install-update', () => autoUpdater.quitAndInstall());
+    } catch (e) { /* pas de mise à jour possible */ }
+  }
   ipcMain.handle('answer', (_e, yes) => copilot.answer(!!yes));
   ipcMain.handle('checklist:start', (_e, id) => copilot.startChecklist(id));
   ipcMain.handle('checklist:answer', () => copilot.checklistAnswer());

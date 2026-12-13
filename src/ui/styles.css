@@ -187,3 +187,10 @@ main { background: linear-gradient(rgba(11, 35, 83, .28), rgba(11, 35, 83, .45))
 .msg.atc .bubble { background: #0B2353; color: #fff; border-radius: 14px 14px 14px 4px; }
 .msg.atc .bubble .fr { color: #E4EAF6; font-size: 13.5px; }
 .msg.atc .bubble .time { color: #B9C6E4; }
+
+.btn.update { background: #c8102e; color: #fff; border-color: #c8102e; white-space: nowrap; }
+.changelog { max-height: 320px; overflow: auto; font-size: 13px; }
+.changelog .cl-v { padding: 8px 0; border-bottom: 1px solid rgba(15,37,71,.12); }
+.changelog .cl-h { font-weight: 600; margin-top: 6px; color: #0F2547; }
+.changelog ul { margin: 4px 0 0 18px; padding: 0; }
+.card.mt { margin-top: 16px; }

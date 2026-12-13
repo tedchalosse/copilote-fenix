@@ -392,3 +392,17 @@ api.on('atc', showAtc);
 
 refreshVoiceStatus();
 addBubble({ kind: 'info', fr: 'Bonjour ! Lance MSFS 2024 avec le Fenix : je me connecte tout seul. Pour me voir travailler sans le simu, clique sur « Vol de démonstration ».', t: Date.now() });
+
+// ---------- mises à jour et nouveautés ----------
+api.on('update', (u) => { const b = $('updateBtn'); b.hidden = false; b.textContent = `Version ${u.version} prête : redémarrer pour l'installer`; });
+$('updateBtn').addEventListener('click', () => api.installUpdate());
+(async () => {
+  try {
+    const list = await api.changelog();
+    const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+    $('changelog').innerHTML = (list || []).slice(0, 8).map((e) => `<div class="cl-v"><b>Version ${esc(e.version)}</b>${e.date ? ' · ' + esc(e.date) : ''}` +
+      (e.added && e.added.length ? `<div class="cl-h">Ajouté</div><ul>${e.added.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '') +
+      (e.removed && e.removed.length ? `<div class="cl-h">Retiré</div><ul>${e.removed.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '') + '</div>').join('');
+    if (list && list[0]) $('appVersion').textContent = 'version ' + list[0].version;
+  } catch (e) { /* pas de nouveautés */ }
+})();

@@ -20,6 +20,7 @@
     <span class="chip" id="chipAtc"><b class="dot"></b><span>ATC</span></span>
     <span class="chip" id="chipGsx"><b class="dot"></b><span>GSX</span></span>
   </div>
+  <button type="button" class="btn update" id="updateBtn" hidden>Mise à jour prête : redémarrer</button>
   <div class="top-btns">
     <button type="button" class="btn ghost" id="cancelBtn" title="Le copilote oublie le vol en cours et repart de zéro">Annuler le vol</button>
     <button type="button" class="btn ghost" id="demoBtn">Vol de démonstration</button>
@@ -212,6 +213,10 @@
         <p class="hint">Si quelque chose ne marche pas, ouvre le journal et envoie-le-moi : tout y est noté (gestes, ordres, erreurs).</p>
         <button type="button" class="btn" id="logBtn">Ouvrir le journal</button>
       </div>
+    </div>
+    <div class="card mt">
+      <div class="cardhead"><span class="label">NOUVEAUTÉS</span><span class="hint" id="appVersion"></span></div>
+      <div id="changelog" class="changelog"></div>
     </div>
   </section>
 </main>
