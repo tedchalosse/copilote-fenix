@@ -43,3 +43,34 @@ test('suit le niveau autorisé et demande le palier', { timeout: 80000 }, async 
     srv.close();
   }
 });
+
+test('palier MCDU demandé une fois et FCU immobile avant la clairance', async () => {
+  const calls = [], writes = [];
+  const co = new Copilot({ aircraft: {
+    setFcuAltitude: async ft => { writes.push(ft); return true; },
+    pullAltitude: async () => true
+  }, profile, settings: {atcMode:'atclat'}, settleMs:0 });
+  co.phase = 'CRUISE'; co.state = {alt:35000}; co.view = {fcuAlt:35000};
+  const link = {request: async (kind, fl) => { calls.push([kind,fl]); return true; }};
+  const wait = {phase:'cruise', clearedFt:35000, plan:{callsign:'LAT1'}};
+  co.setAtcLat(wait,link);
+  const sc = {utc:{h:12,m:0},mins:2,nm:15,alt:37000};
+  co._mcduPublic = () => ({sc});
+  co.mcduInfo.sc = {seenAt:Date.now()};
+  co.mcduInfo.lastScan = Date.now();
+  const questions = [];
+  co.ask = (id,en,fr,opts) => questions.push(opts);
+  co._mcduLogic(co.state);
+  co._mcduLogic(co.state);
+  assert.strictEqual(questions.length,1);
+  assert(questions[0].valid());
+  await questions[0].onYes();
+  assert.deepStrictEqual(calls, [['level',370]]);
+  assert.deepStrictEqual(writes, []);
+  co.setAtcLat(wait,link);
+  assert.deepStrictEqual(writes, []);
+  co.setAtcLat({...wait,clearedFt:37000},link);
+  assert(questions[1].valid());
+  await questions[1].onYes();
+  assert.deepStrictEqual(writes, [37000]);
+});

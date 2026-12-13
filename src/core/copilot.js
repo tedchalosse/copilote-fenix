@@ -104,6 +104,7 @@ class Copilot extends EventEmitter {
     const was = !!this.atcLat;
     const prev = this.atcLat;
     this.atcLat = st || null;
+    if (st && prev && JSON.stringify(st.plan || null) !== JSON.stringify(prev.plan || null)) this.atcHandledStep = undefined;
     if (atcLink) this.atcLink = atcLink;
     if (was !== !!st) {
       this.emit('atc', { mode: this.atc, detected: this.beyondDetected, atcLat: !!st });
@@ -195,13 +196,32 @@ class Copilot extends EventEmitter {
     }
     // palier proposé par le contrôle : le copilote fait la demande
     const so = st.stepOffer;
-    if (so && so.fl && this.atcHandledStep !== so.fl) {
-      this.atcHandledStep = so.fl;
-      this.ask('atc-step-' + so.fl, `Request flight level ${spellDigits(so.fl)}?`, `Le contrôle propose le palier FL${so.fl}. Je fais la demande ?`, {
-        auto: a.stepClimb, valid: () => this.atcLat && this.atcLat.stepOffer && this.atcLat.stepOffer.fl === so.fl,
-        onYes: () => this.requestAtc('level', so.fl),
-      });
+    const sc = this._mcduPublic().sc;
+    const mcduImminent = this.mcduInfo.sc?.seenAt >= Date.now() - 240000 &&
+      sc?.alt > (this.state?.alt || 0) + 500 && sc.mins !== null && sc.mins > -2 && sc.mins <= 3;
+    if (so && so.fl && this.atcHandledStep !== so.fl && (!mcduImminent || so.fl === Math.round(sc.alt / 100))) {
+      this.askAtcStep(so.fl, () => this.atcLat?.stepOffer?.fl === so.fl);
     }
+  }
+
+  askAtcStep(fl, valid) {
+    if (Date.now() < (this.flight.stepRetryAt || 0) || !Number.isInteger(fl) || fl < 100 || fl > 450 || this.atcHandledStep === fl) return;
+    if (this.atcLat?.phase !== 'cruise' || this.phase !== 'CRUISE' ||
+        fl * 100 <= Math.max(this.state?.alt || 0, this.atcLat.clearedFt || 0) + 500) return;
+    this.atcHandledStep = fl;
+    const plan = JSON.stringify(this.atcLat.plan || null);
+    this.ask('atc-step-' + fl, `Request flight level ${spellDigits(fl)}?`, `Je demande le palier FL${fl} au contrôle ?`, {
+      auto: this.settings.auto.stepClimb,
+      valid: () => this.atc === 'atclat' && this.phase === 'CRUISE' &&
+        this.atcLat?.phase === 'cruise' && JSON.stringify(this.atcLat.plan || null) === plan &&
+        fl * 100 > Math.max(this.state?.alt || 0, this.atcLat.clearedFt || 0) + 500 && valid(),
+      onYes: async () => {
+        if (!await this.requestAtc('level', fl) && this.atcHandledStep === fl) {
+          this.atcHandledStep = undefined;
+          this.flight.stepRetryAt = Date.now() + 20000;
+        }
+      },
+    });
   }
 
   // petit temps de réaction humain avant d'agir (1,5 à 3 s)
@@ -721,6 +741,12 @@ class Copilot extends EventEmitter {
     if (info.sc && info.sc.mins !== null && info.sc.mins <= 3 && info.sc.mins > -2 && info.sc.alt && (this.phase === 'CRUISE' || this.phase === 'CLIMB')) {
       const key = 'sc' + info.sc.utc.h + info.sc.utc.m;
       const fl = info.sc.alt;
+      if (atc === 'atclat' && this.mcduInfo.sc?.seenAt >= now - 240000) {
+        this.askAtcStep(Math.round(fl / 100), () => {
+          const sc = this._mcduPublic().sc;
+          return !!sc && sc.alt === fl && sc.mins !== null && sc.mins > -2 && sc.mins <= 3;
+        });
+      }
       this.once(key, () => {
         const nm = info.sc.nm !== null ? `${info.sc.nm} miles` : `${Math.max(1, Math.round(info.sc.mins))} minutes`;
         this.say(`Step climb in ${nm}, ${flText(fl)}`, `Palier vers le FL${Math.round(fl / 100)} dans ${nm.replace('miles', 'NM')}`);
@@ -730,7 +756,7 @@ class Copilot extends EventEmitter {
           this.say(`${flText(fl)} set, climbing`, ok ? `FL${Math.round(fl / 100)} affiché, montée engagée` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
         };
         if (atc === 'atclat') {
-          this.info('Le contrôle va nous proposer ce palier : je ferai la demande et j\'afficherai le niveau dès qu\'il sera autorisé.');
+          // La liaison ATC applique le niveau après réception de la clairance.
         } else if (atc === 'autonome') {
           this.ask('step-' + key, `Climb ${flText(fl)}?`, `Je monte au FL${Math.round(fl / 100)} ?`, { auto: a.stepClimb, onYes: doClimb });
         } else {
