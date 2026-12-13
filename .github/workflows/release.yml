@@ -29,14 +29,14 @@ jobs:
           V=$(node -p "require('./package.json').version")
           node build-res/release-notes.js > notes.md
           if gh release view "v$V" >/dev/null 2>&1; then echo "La release v$V existe déjà."; exit 0; fi
-          ls dist/*.yml
+          ls dist/latest.yml dist/test.yml
           case "$V" in
             *-*)
               [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
               # VERSION TEST (ex. 0.1.0-test.1) : publiée en « pré-version », reçue seulement par ceux qui ont coché
               # « Recevoir les versions test » ; les pilotes en version officielle ne la voient pas.
               gh release create "v$V" --prerelease --title "Copilote Fenix $V (test)" --notes-file notes.md \
-                "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/*.yml
+                "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/latest.yml dist/test.yml
               ;;
             *)
               # VERSION OFFICIELLE : nom fixe « releases/latest/download/Copilote-Fenix-Setup.exe » = toujours la dernière
