@@ -760,15 +760,14 @@ class Copilot extends EventEmitter {
       }
     }
 
-    // Phase d'approche
-    if ((this.phase === 'DESCENT' || this.phase === 'APPROACH') && !this.flight.apprActivated && !this.flight.apprActivating) {
+    // Le FMGS gère DECEL en NAV. Activation uniquement sur ordre explicite.
+    if ((this.phase === 'DESCENT' || this.phase === 'APPROACH') && !this.flight.apprActivated) {
       const nmDecel = info.decel ? info.decel.nm : null;
-      const near = (nmDecel !== null && nmDecel <= this.settings.approachPhaseNm) || (s.agl < 6000 && this.phase === 'APPROACH');
-      if (near && a.approachPhase === false) {
-        // case décochée : il n'y touche pas, il te le rappelle une seule fois (comme un PM)
-        this.once('appr-remind', () => this.say('Decel, approach phase', 'Point de décélération : pense à activer la phase d\'approche (je n\'y touche pas).'));
-      } else if (near) {
-        this.ask('appr-phase', 'Activate approach phase?', 'J\'active la phase d\'approche sur le MCDU ?', { auto: a.approachPhase, valid: () => !this.flight.apprActivated && !s.onGround, onYes: () => this.activateApproachPhase() });
+      if (nmDecel !== null && nmDecel <= 1) {
+        this.once('appr-remind', () => {
+          this.log(`APPR : DECEL estimé ${nmDecel} NM, AGL ${s.agl}, IAS ${s.ias} ; aucune activation automatique`);
+          this.info("Vérifie la phase APPR au MCDU : le Fenix la gère en NAV. En guidage radar, demande-moi son activation si nécessaire.");
+        });
       }
     }
   }
