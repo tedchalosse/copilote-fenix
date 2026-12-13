@@ -1,7 +1,7 @@
 name: Publier une version
 on:
   push:
-    branches: ['test-depart-0.6.0-test.2']
+    branches: ['test-volume-0.6.0-test.3']
 permissions:
   contents: write
 jobs:
@@ -15,11 +15,14 @@ jobs:
       - name: Vérifier la préversion
         shell: bash
         run: |
-          test "$(node -p "require('./package.json').version")" = "0.6.0-test.2"
+          test "$(node -p "require('./package.json').version")" = "0.6.0-test.3"
       - name: Installer les dépendances
         run: npm ci
       - name: Tests
         run: npm test
+      - name: Vérifier le volume dans Electron
+        timeout-minutes: 2
+        run: npx --no-install electron test/volume.cjs
       - name: Fabriquer l'installateur
         run: npm run dist
       - name: Publier la release

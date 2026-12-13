@@ -1,4 +1,5 @@
 [
+  {"version": "0.6.0-test.3", "date": "2026-12-13", "added": ["Volume de sortie de 0 à 100 % et bouton muet dans la barre des onglets. Le réglage est mémorisé sur ce PC."], "removed": [], "fixed": []},
   {
     "version": "0.6.0-test.2",
     "date": "2026-12-13",

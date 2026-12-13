@@ -194,3 +194,12 @@ main { background: linear-gradient(rgba(11, 35, 83, .28), rgba(11, 35, 83, .45))
 .changelog .cl-h { font-weight: 600; margin-top: 6px; color: #0F2547; }
 .changelog ul { margin: 4px 0 0 18px; padding: 0; }
 .card.mt { margin-top: 16px; }
+
+.sound-strip { margin-left:auto; display:flex; align-items:center; gap:9px; color:var(--navy); font-size:13px; font-weight:600; }
+.sound-strip button { width:32px; height:32px; display:grid; place-items:center; border:1px solid var(--line); background:white; color:var(--navy); border-radius:8px; padding:0; cursor:pointer; }
+.sound-strip button:hover { background:#edf3ff; }
+.sound-strip button[aria-pressed=true] { color:#b32030; background:#fff1f2; border-color:#efb6bc; }
+.sound-strip button[aria-pressed=true] .waves, .sound-strip button[aria-pressed=false] .silent { display:none; }
+.sound-strip input[type=range] { width:118px; margin:0; accent-color:#2859a7; cursor:pointer; }
+.sound-strip output { min-width:46px; text-align:right; font-variant-numeric:tabular-nums; }
+.sound-strip :focus-visible { outline:2px solid #2859a7; outline-offset:2px; }

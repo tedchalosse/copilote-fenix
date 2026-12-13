@@ -269,7 +269,15 @@ function playNext() {
   if (speechPlaying || !speechQueue.length) return;
   speechPlaying = true;
   const a = new Audio('data:audio/mpeg;base64,' + speechQueue.shift());
-  const done = () => { speechPlaying = false; playNext(); };
+  window.OutputVolume.attach(a);
+  let finished = false;
+  const done = () => {
+    if (finished) return;
+    finished = true;
+    window.OutputVolume.detach(a);
+    speechPlaying = false;
+    playNext();
+  };
   a.onended = done; a.onerror = done;
   a.play().catch(done);
 }

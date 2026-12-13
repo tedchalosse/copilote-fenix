@@ -13,7 +13,7 @@ window.CopiloteSounds = (() => {
     g.gain.setValueAtTime(0, c.currentTime + start);
     g.gain.linearRampToValueAtTime(gain, c.currentTime + start + 0.015);
     g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + start + dur);
-    o.connect(g).connect(c.destination);
+    o.connect(g).connect(window.OutputVolume.output(c));
     o.start(c.currentTime + start);
     o.stop(c.currentTime + start + dur + 0.05);
   }

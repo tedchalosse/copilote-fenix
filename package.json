@@ -1,7 +1,7 @@
 {
   "name": "copilote-fenix",
   "productName": "Copilote Fenix",
-  "version": "0.6.0-test.2",
+  "version": "0.6.0-test.3",
   "description": "Copilote virtuel pour le Fenix A320 dans MSFS 2024 (version test)",
   "main": "main.js",
   "author": "Copilote Fenix",
