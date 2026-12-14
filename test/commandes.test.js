@@ -214,16 +214,40 @@ test('contrôle de la PERF APPR remplie par le pilote', { timeout: 20000 }, asyn
 <line></line><line></line><line></line><line></line><line></line><line></line><scratchpad></scratchpad></display>`);
   let screen = null;
   const keys = [];
-  co.ac.mcduKey = async (k) => { keys.push(k); if (k === 'PERF') co.mcduScreen = mcdu.parseScreen('<display><title>CRZ</title></display>'); if (k === 'LSK6R') co.mcduScreen = screen; return true; };
+  co.ac.mcduKey = async (k) => { keys.push(k); if (k === 'PERF') co.mcduScreen = mcdu.parseScreen('<display><title>CRZ</title></display>'); if (k === 'LSK6R') co.mcduScreen = screen; if (k === 'FPLN') co.mcduScreen = mcdu.parseScreen('<display><title>F-PLN</title></display>'); return true; };
   co.atcLat = { arrAtis: { letter: 'K', rwy: '26L', qnh: 1018, temp: 9, wind: { dir: 250, kt: 12 } } };
   screen = page('1018', '9°', '248°/012', 'ILS26L', '200');
   await co.checkPerfAppr();
-  assert(/PERF APPR contrôlée : QNH 1018.*conforme à l'ATIS K/.test(frs[frs.length - 1]), frs[frs.length - 1]);
+  assert(/PERF APPR contrôlée\. QNH 1018.*conforme à l’ATIS K/.test(frs[frs.length - 1]), frs[frs.length - 1]);
   assert.strictEqual(keys[keys.indexOf('PERF') + 1], 'LSK6R', 'NEXT PHASE jusqu’à APPR'); assert.strictEqual(keys[keys.length - 1], 'FPLN', 'MCDU remis sur F-PLN');
   screen = page('1013', '9°', '248°/012', 'ILS27R', '[    ]');
   await co.checkPerfAppr();
   const m = frs[frs.length - 1];
-  assert(/QNH 1013 entré, l'ATIS donne 1018/.test(m) && /la piste en service est la 26L/.test(m) && /minimums/.test(m), m);
+  assert(/QNH 1013 entré, l’ATIS donne 1018/.test(m) && /la piste en service est la 26L/.test(m) && /minimums/.test(m), m);
+
+  co.phase = 'DESCENT';
+  const wx = co.atcLat.arrAtis;
+  const read = () => co._reviewArrivalPerf(co.state, null, Date.now());
+  const keysBeforeReview = keys.length;
+  co.mcduScreen = page('[ ]', '[ ]', '[ ]', 'ILS26L', '200');
+  read();
+  assert.match(frs.at(-1), /QNH non renseigné, ATIS 1018.*température non renseignée, ATIS 9°.*vent non renseigné, ATIS 250° à 12 kt/);
+  co.mcduScreen = { ...page('1018', '[ ]', '250°/012', 'ILS26L', '200'), scratchpad: '9' };
+  const n = frs.length;
+  read();
+  assert.strictEqual(frs.length, n);
+  co.mcduScreen.scratchpad = '';
+  read();
+  assert.strictEqual(frs.at(-1), 'PERF APPR à corriger. température non renseignée, ATIS 9°.');
+  read();
+  assert.strictEqual(frs.length, n + 1);
+  co.mcduScreen = page('1018', '9°', '250°/012', 'ILS26L', '200');
+  read();
+  assert.match(frs.at(-1), /PERF APPR contrôlée.*Minimums saisis à vérifier avec la carte/);
+  wx.qnh = 1021;
+  read();
+  assert.match(frs.at(-1), /QNH 1018 entré, l’ATIS donne 1021/);
+  assert.strictEqual(keys.length, keysBeforeReview, 'aucune touche pendant la lecture de la page ouverte');
 });
 
 test('altimètres : le copilote recoupe celui du commandant', { timeout: 40000 }, async () => {
@@ -380,5 +404,23 @@ test('annonce à 1000 ft : train, volets et données manquantes', () => {
     } else {
       assert.strictEqual(calls[0].fr, '1000 pieds, train et volets vérifiés');
     }
+  }
+});
+
+test('rappel à 1500 ft uniquement si la configuration est incomplète', () => {
+  for (const ready of [false, true]) {
+    const { co, demo } = setup(true);
+    const messages = [];
+    co.on('bubble', message => messages.push(message));
+    co.ask = () => {};
+    co.phase = 'APPROACH';
+    co.updateSettings({ landingFlaps: 'FULL', auto: { perfApprCheck: false } });
+    const lv = { ...demo.lv, S_MIP_GEAR: ready ? 1 : 0, S_FC_FLAPS: ready ? 4 : 2 };
+    co.onState({ ...co.state, agl: 1510, vs: -700, ias: 160, gearPos: ready ? 1 : 0, lv });
+    co.onState({ ...co.state, agl: 1490 });
+    co.onState({ ...co.state, agl: 1470 });
+    const warnings = messages.filter(message => message.fr.startsWith('Vérifie la configuration avant mille pieds'));
+    assert.strictEqual(warnings.length, ready ? 0 : 1);
+    if (!ready) assert.match(warnings[0].fr, /train.*volets sur 2, FULL attendu/);
   }
 });

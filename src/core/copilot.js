@@ -470,7 +470,7 @@ class Copilot extends EventEmitter {
         if (s.onGround) this._groundAgain();
         else if (this._hold('ga', s.vs > 1500 && s.agl > 100, 4000) && this.flight.minAgl !== undefined && s.agl > this.flight.minAgl + 300) {
           this.warn('Go around', 'Remise des gaz : je repasse en montée.');
-          for (const k of ['posclimb', 'gearUpT', 'taxiLtOff', 'c1000', 'minAgl']) delete this.flight[k];
+          for (const k of ['posclimb', 'gearUpT', 'taxiLtOff', 'c1000', 'config1500', 'perfAppr', 'perfNextCheck', 'perfUnavailable', 'minAgl']) delete this.flight[k];
           this._setPhase('CLIMB');
         }
         this.flight.minAgl = Math.min(this.flight.minAgl ?? 1e9, s.agl);
@@ -643,24 +643,35 @@ class Copilot extends EventEmitter {
     } else if (v.gear === 'down' && v.flaps === 3 && this.settings.landingFlaps === 'FULL' && s.ias <= 175) {
       this.ask('flaps-full-dn', 'Flaps full?', 'Volets FULL ?', { auto: a.flaps, valid: () => inAppr() && this.view.flaps === 3, onYes: () => this.cmd('flaps FULL') });
     }
+    if (s.agl > 1000 && s.agl <= 1500 && s.vs < 0 && !this.flight.config1500) {
+      this.flight.config1500 = true;
+      const { issues } = this.landingConfiguration(s);
+      if (issues.length) this.warn('Landing configuration, ' + issues.map(([en]) => en).join(', '),
+        'Vérifie la configuration avant mille pieds, ' + issues.map(([, fr]) => fr).join(', '));
+    }
     if (this.crossed('agl', 1000, -1)) {
       this.once('c1000', () => {
-        const landing = this.settings.landingFlaps === 'FULL' ? 'FULL' : '3';
-        const lever = Number.isFinite(s.lv?.S_MIP_GEAR) ? v.gear : null;
-        const noseGear = Number.isFinite(s.gearPos) && s.gearPos >= 0 && s.gearPos <= 1 ? s.gearPos : null;
-        const flaps = FLAP_NAMES[v.flaps] || null;
-        const issues = [];
-        if (lever === 'up') issues.push(['gear lever up', 'levier de train sur UP']);
-        if (noseGear === null && lever !== 'up') issues.push(['gear position unavailable', 'position du train indisponible']);
-        if (noseGear !== null && noseGear < 0.99) issues.push(['nose gear not fully extended', 'train avant pas complètement sorti']);
-        if (!flaps) issues.push(['flap setting unavailable', 'position du sélecteur de volets indisponible']);
-        else if (flaps !== landing) issues.push([`flaps ${flaps.toLowerCase()}, ${landing.toLowerCase()} expected`, `volets sur ${flaps}, ${landing} attendu`]);
+        const { landing, lever, noseGear, flaps, issues } = this.landingConfiguration(s);
         this.log(`Configuration à 1000 ft | IAS=${s.ias ?? '—'} kt | levier=${lever ?? '—'} | train avant=${noseGear === null ? '—' : Math.round(noseGear * 100) + ' %'} | volets=${flaps ?? '—'}, attendu=${landing}`);
         if (issues.length) this.warn('One thousand, ' + issues.map(([en]) => en).join(', '),
           '1000 pieds, ' + issues.map(([, fr]) => fr).join(', '));
         else this.say('One thousand, configuration checked', '1000 pieds, train et volets vérifiés');
       });
     }
+  }
+
+  landingConfiguration(s) {
+    const landing = this.settings.landingFlaps === 'FULL' ? 'FULL' : '3';
+    const lever = Number.isFinite(s.lv?.S_MIP_GEAR) ? this.view.gear : null;
+    const noseGear = Number.isFinite(s.gearPos) && s.gearPos >= 0 && s.gearPos <= 1 ? s.gearPos : null;
+    const flaps = FLAP_NAMES[this.view.flaps] || null;
+    const issues = [];
+    if (lever === 'up') issues.push(['gear lever up', 'levier de train sur UP']);
+    if (noseGear === null && lever !== 'up') issues.push(['gear position unavailable', 'position du train indisponible']);
+    if (noseGear !== null && noseGear < 0.99) issues.push(['nose gear not fully extended', 'train avant pas complètement sorti']);
+    if (!flaps) issues.push(['flap setting unavailable', 'position du sélecteur de volets indisponible']);
+    else if (flaps !== landing) issues.push([`flaps ${flaps.toLowerCase()}, ${landing.toLowerCase()} expected`, `volets sur ${flaps}, ${landing} attendu`]);
+    return { landing, lever, noseGear, flaps, issues };
   }
 
   // ---------- MCDU : T/D, paliers, phase d'approche ----------
@@ -750,7 +761,7 @@ class Copilot extends EventEmitter {
     const atc = this.atc;
     const now = Date.now();
     const scanEvery = (this.phase === 'CRUISE' ? 90000 : 60000) / this.timeScale;
-    if (now - this.mcduInfo.lastScan > scanEvery && !this.pending && s.alt > 3000) this._scanFlightPlan();
+    if (now - this.mcduInfo.lastScan > scanEvery && !this.pending && s.alt > 3000 && !mcdu.isPerfApprPage(this.mcduScreen)) this._scanFlightPlan();
 
     // Palier (S/C)
     if (info.sc && info.sc.mins !== null && info.sc.mins <= 3 && info.sc.mins > -2 && info.sc.alt && (this.phase === 'CRUISE' || this.phase === 'CLIMB')) {
@@ -806,22 +817,7 @@ class Copilot extends EventEmitter {
       });
     }
 
-    // Préparation de l'arrivée : le pilote remplit PERF APPR, le copilote contrôle (procédure Airbus : PF prépare, PM vérifie)
-    if (a.perfApprCheck !== false && !this.pending && !this.busy) {
-      const td = info.td;
-      const arr = this.atcLat && this.atcLat.arrAtis;
-      if (this.phase === 'CRUISE' && td && td.mins !== null && td.mins <= 15 && td.mins > 3) {
-        this.once('perf-appr-remind', () => this.say('Descent preparation', 'Point de descente dans ' + Math.round(td.mins) + ' minutes : prépare l\'arrivée (F-PLN et PERF APPR), je contrôlerai ensuite.' + (arr ? ` ATIS ${arr.letter} à l'arrivée.` : '')));
-      }
-      const due = (this.phase === 'CRUISE' && td && td.mins !== null && td.mins <= 3) || this.phase === 'DESCENT';
-      if (due && !this.flight.perfChecked) { this.flight.perfChecked = arr ? arr.letter : '-'; this.checkPerfAppr(); }
-      // nouvelle information ATIS après le contrôle : on recontrôle une fois
-      else if (this.flight.perfChecked && arr && arr.letter && this.flight.perfChecked !== '-' && this.flight.perfChecked !== arr.letter && this.phase === 'DESCENT') {
-        this.flight.perfChecked = arr.letter;
-        this.info(`Nouvelle information ATIS ${arr.letter} à l'arrivée : je recontrôle la PERF APPR.`);
-        this.checkPerfAppr();
-      }
-    }
+    if (a.perfApprCheck !== false) this._reviewArrivalPerf(s, info.td, now);
 
     // Phase d'approche
     if ((this.phase === 'DESCENT' || this.phase === 'APPROACH') && !this.flight.apprActivated && !this.flight.apprActivating) {
@@ -836,36 +832,102 @@ class Copilot extends EventEmitter {
     }
   }
 
-  // Contrôle de la page PERF APPR remplie par le pilote, comparée à l'ATIS de l'arrivée (ATC Les Ailes Tricolores)
-  async checkPerfAppr() {
-    while (this.busy) await wait(200);
+  _reviewArrivalPerf(s, td, now) {
+    if (this.pending || this.busy || this.checklist || s.onGround) return;
+    const arr = this.atcLat?.arrAtis;
+    const minutes = td?.mins;
+    if (this.phase === 'CRUISE' && Number.isFinite(minutes) && minutes > 8 && minutes <= 15) {
+      this.once('perf-appr-remind', () => this.say('Descent preparation', 'Point de descente dans ' + Math.round(minutes) +
+        ' minutes. Prépare l’arrivée et la PERF APPR.' + (arr?.letter ? ` ATIS ${arr.letter} à l’arrivée.` : '')));
+    }
+    if (!(this.phase === 'CRUISE' && Number.isFinite(minutes) && minutes <= 8) &&
+        this.phase !== 'DESCENT' && this.phase !== 'APPROACH') return;
+    const review = this.flight.perfAppr;
+    const reference = JSON.stringify(arr || null);
+    const visible = mcdu.isPerfApprPage(this.mcduScreen);
+    if (visible && this.mcduScreen.scratchpad) return;
+    if (visible) {
+      const current = mcdu.parsePerfAppr(this.mcduScreen);
+      const screen = JSON.stringify(current.raw);
+      if (review?.screen !== screen || review?.reference !== reference) this._reportPerfAppr(current, arr, true, now);
+      return;
+    }
+    if (this.mcduScreen?.scratchpad || s.agl < 3500 || now < (this.flight.perfNextCheck || 0)) return;
+    if (!review || review.open || review.reference !== reference) this.checkPerfAppr({ automatic: true });
+  }
+
+  // Le contrôle lit la page. La saisie et le choix des minimums restent au pilote.
+  async checkPerfAppr({ automatic = false } = {}) {
+    const flight = this.flight;
+    while (this.busy && !automatic && this.flight === flight) await wait(200);
+    if (this.busy || this.flight !== flight) return;
+    if (mcdu.isPerfApprPage(this.mcduScreen)) {
+      if (!this.mcduScreen.scratchpad) this._reportPerfAppr(mcdu.parsePerfAppr(this.mcduScreen), this.atcLat?.arrAtis, automatic);
+      return;
+    }
     this.busy = true;
+    flight.perfNextCheck = Date.now() + 45000 / this.timeScale;
     let p = null;
     try {
       await this.ac.mcduKey('PERF');
       await wait(800);
-      for (let i = 0; i < 5 && !mcdu.isPerfApprPage(this.mcduScreen); i++) { await this.ac.mcduKey('LSK6R'); await wait(700); } // NEXT PHASE
+      for (let i = 0; i < 5 && this.flight === flight && !this.mcduScreen?.scratchpad && !mcdu.isPerfApprPage(this.mcduScreen); i++) {
+        await this.ac.mcduKey('LSK6R');
+        await wait(700);
+      }
+      if (this.flight !== flight) return;
       p = mcdu.parsePerfAppr(this.mcduScreen);
-      await this.ac.mcduKey('FPLN');
-    } catch (e) { p = null; } finally { this.busy = false; }
-    if (!p) return this.warn('Unable to check approach performance', 'Je n\'arrive pas à afficher la page PERF APPR sur mon MCDU : vérifie-la toi-même.');
-    const arr = this.atcLat && this.atcLat.arrAtis;
-    const pb = [];
-    if (p.qnh == null) pb.push('QNH non renseigné');
-    else if (arr && arr.qnh && Math.abs(p.qnh - arr.qnh) > 1) pb.push(`QNH ${p.qnh} entré, l'ATIS donne ${arr.qnh}`);
-    if (p.temp == null) pb.push('température non renseignée');
-    else if (arr && arr.temp != null && Math.abs(p.temp - arr.temp) > 2) pb.push(`température ${p.temp}° entrée, l'ATIS donne ${arr.temp}°`);
-    if (!p.wind) pb.push('vent non renseigné');
-    else if (arr && arr.wind) {
-      const dd = Math.abs(((p.wind.dir - arr.wind.dir + 540) % 360) - 180);
-      if ((arr.wind.kt >= 4 && dd > 25) || Math.abs(p.wind.kt - arr.wind.kt) > 5) pb.push(`vent ${p.wind.dir}°/${p.wind.kt} kt entré, l'ATIS donne ${arr.wind.dir}°/${arr.wind.kt} kt`);
+      if (!this.mcduScreen?.scratchpad) await this.ac.mcduKey('FPLN');
+      else return;
+    } catch (e) { p = null; } finally { if (this.flight === flight) this.busy = false; }
+    if (this.flight !== flight) return;
+    if (p) return this._reportPerfAppr(p, this.atcLat?.arrAtis, automatic);
+    if (!automatic || this.flight.perfUnavailable !== true) {
+      this.flight.perfUnavailable = true;
+      return this.warn('Unable to check approach performance', 'Je ne peux pas lire la PERF APPR sur mon MCDU pour le moment.');
     }
-    if (arr && arr.rwy && p.final && !p.final.includes(arr.rwy)) pb.push(`approche ${p.final} entrée, la piste en service est la ${arr.rwy}`);
-    if (!p.mda && !p.dh) pb.push('minimums (BARO ou RADIO) non renseignés');
-    const src = arr ? `l'ATIS ${arr.letter}` : 'l\'ATIS (non disponible ici : je n\'ai vérifié que les champs remplis)';
-    this.log(`PERF APPR lue : ${JSON.stringify(p.raw)} — ATIS : ${JSON.stringify(arr || null)}`);
-    if (!pb.length) return this.say('Approach performance checked', `PERF APPR contrôlée : QNH ${p.qnh}, ${p.temp}°, vent ${p.wind.dir}°/${p.wind.kt} kt${p.final ? ', ' + p.final : ''}${p.dh ? ', DH ' + p.dh : p.mda ? ', MDA ' + p.mda : ''} — conforme à ${src}.`);
-    return this.warn('Check approach performance', 'PERF APPR à corriger : ' + pb.join(' ; ') + '.');
+  }
+
+  _reportPerfAppr(p, arr, automatic, now = Date.now()) {
+    const items = [];
+    const missing = (fr, en, atisFr, atisEn) => items.push([
+      atisFr ? fr + ', ATIS ' + atisFr : fr,
+      atisEn ? en + ', ATIS ' + atisEn : en
+    ]);
+    const wind = arr?.wind;
+    const wx = wind ? `${wind.dir}° à ${wind.kt} kt` : '';
+    const wxEn = wind ? `${spellDigits(wind.dir)} at ${wind.kt} knots` : '';
+    if (p.qnh == null) missing('QNH non renseigné', 'Q N H missing', arr?.qnh, arr?.qnh && spellDigits(arr.qnh));
+    else if (arr?.qnh && Math.abs(p.qnh - arr.qnh) > 1) items.push([
+      `QNH ${p.qnh} entré, l’ATIS donne ${arr.qnh}`, `set Q N H ${spellDigits(arr.qnh)}`]);
+    if (p.temp == null) missing('température non renseignée', 'temperature missing',
+      arr?.temp != null ? arr.temp + '°' : '', arr?.temp != null ? arr.temp + ' degrees' : '');
+    else if (arr?.temp != null && Math.abs(p.temp - arr.temp) > 2) items.push([
+      `température ${p.temp}° entrée, l’ATIS donne ${arr.temp}°`, `set temperature ${arr.temp} degrees`]);
+    if (!p.wind) missing('vent non renseigné', 'wind missing', wx, wxEn);
+    else if (wind) {
+      const dd = Math.abs(((p.wind.dir - wind.dir + 540) % 360) - 180);
+      if ((wind.kt >= 4 && dd > 25) || Math.abs(p.wind.kt - wind.kt) > 5) items.push([
+        `vent ${p.wind.dir}°/${p.wind.kt} kt entré, l’ATIS donne ${wx}`, `set wind ${wxEn}`]);
+    }
+    if (arr?.rwy && p.final && !p.final.includes(arr.rwy)) items.push([
+      `approche ${p.final} entrée, la piste en service est la ${arr.rwy}`, `check approach, runway ${arr.rwy} in use`]);
+    if (!p.mda && !p.dh) items.push(['minimums (BARO ou RADIO) à renseigner selon la carte', 'enter minimums from the approach chart']);
+    const previous = this.flight.perfAppr;
+    const review = { reference: JSON.stringify(arr || null), screen: JSON.stringify(p.raw),
+      issues: JSON.stringify(items), open: items.length > 0 };
+    this.flight.perfAppr = review;
+    this.flight.perfNextCheck = now + 45000 / this.timeScale;
+    this.flight.perfUnavailable = false;
+    if (automatic && previous?.issues === review.issues && (review.open || previous.reference === review.reference)) return;
+    this.log(`PERF APPR lue : ${review.screen} — ATIS : ${review.reference}`);
+    if (review.open) return this.warn('Check approach performance. ' + items.map(([, en]) => en).join('. '),
+      'PERF APPR à corriger. ' + items.map(([fr]) => fr).join('. ') + '.');
+    const source = arr?.qnh && arr.temp != null && wind && arr.letter
+      ? `météo conforme à l’ATIS ${arr.letter}`
+      : arr?.qnh || arr?.temp != null || wind ? 'météo comparée aux valeurs ATIS disponibles' : 'champs renseignés';
+    this.say(previous?.open ? 'Approach performance corrections checked' : 'Approach performance checked',
+      `PERF APPR contrôlée. QNH ${p.qnh}, ${p.temp}°, vent ${p.wind.dir}°/${p.wind.kt} kt. ${source}. Minimums saisis à vérifier avec la carte.`);
   }
 
   async activateApproachPhase() {

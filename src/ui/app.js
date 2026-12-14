@@ -204,7 +204,7 @@ function showAtc(a) {
 const AUTO_LABELS = {
   gear: 'Train (rentrer / sortir)', flaps: 'Volets', lights: 'Phares', seatbelts: 'Consignes ceinture (sinon il te demande)',
   baro: 'Altimètres (STD / QNH)', spoilers: 'Spoilers', approachPhase: 'Phase d\'approche (MCDU) — décoché : il te le rappelle seulement',
-  stepClimb: 'Paliers en mode autonome', flows: 'Procédures au sol', gsx: 'Réactions aux services GSX', apuDeparture: 'APU au départ (fin d\'embarquement)', squawk: 'Transpondeur donné par mon ATC', atcAltitude: 'Niveaux autorisés par mon ATC (FCU)', perfApprCheck: 'Contrôle de ta PERF APPR avant la descente', baroBoth: 'Régler aussi TON altimètre (sinon il ne règle que le sien et recoupe, comme en vrai)',
+  stepClimb: 'Paliers en mode autonome', flows: 'Procédures au sol', gsx: 'Réactions aux services GSX', apuDeparture: 'APU au départ (fin d\'embarquement)', squawk: 'Transpondeur donné par mon ATC', atcAltitude: 'Niveaux autorisés par mon ATC (FCU)', perfApprCheck: 'Contrôle et relecture de ta PERF APPR', baroBoth: 'Régler aussi TON altimètre (sinon il ne règle que le sien et recoupe, comme en vrai)',
 };
 $('autoChecks').innerHTML = '<div class="label" style="margin-bottom:2px">LE COPILOTE AGIT TOUT SEUL POUR</div>' +
   Object.entries(AUTO_LABELS).map(([k, l]) => `<label><input type="checkbox" data-auto="${k}"> ${l}</label>`).join('');
