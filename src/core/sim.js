@@ -34,6 +34,8 @@ const DEF_XPDR = 3;
 const REQ_STATE = 1;
 const REQ_TITLE = 2;
 const REQ_XPDR = 3;
+const DEF_STANDARD = 4;
+const REQ_STANDARD = 4;
 let nextTempDef = 100;
 
 class Sim extends EventEmitter {
@@ -43,6 +45,7 @@ class Sim extends EventEmitter {
     this.handle = null;
     this.connected = false;
     this.lvars = [];
+    this.useLvars = () => true;
     this.state = {};
     this.title = '';
     this._timer = null;
@@ -52,8 +55,9 @@ class Sim extends EventEmitter {
     this._simEvents = new Map();
   }
 
-  setLvars(names) {
+  setLvars(names, useLvars = () => true) {
     this.lvars = Array.from(new Set(names));
+    this.useLvars = useLvars;
   }
 
   start() {
@@ -128,9 +132,11 @@ class Sim extends EventEmitter {
   }
 
   _define() {
+    this.title = '';
     const h = this.handle;
     for (const [, name, unit] of SIMVARS) {
       h.addToDataDefinition(DEF_STATE, name, unit, SimConnectDataType.FLOAT64);
+      h.addToDataDefinition(DEF_STANDARD, name, unit, SimConnectDataType.FLOAT64);
     }
     for (const lv of this.lvars) {
       h.addToDataDefinition(DEF_STATE, `L:${lv}`, 'number', SimConnectDataType.FLOAT64);
@@ -149,9 +155,10 @@ class Sim extends EventEmitter {
     // surveillance : plus aucune donnée depuis 20 s alors que l'avion répondait → on relance la connexion
     if (this._gotData && Date.now() - this._lastData > 20000 && this._down) { this._gotData = false; this._down('plus de données depuis 20 s'); return; }
     try {
-      this.handle.requestDataOnSimObject(REQ_STATE, DEF_STATE, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE);
-      if (this._titleCounter % 4 === 0) this.handle.requestDataOnSimObject(REQ_XPDR, DEF_XPDR, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE);
-      if (this._titleCounter++ % 20 === 0) {
+      const full = this.useLvars(this.title);
+      this.handle.requestDataOnSimObject(full ? REQ_STATE : REQ_STANDARD, full ? DEF_STATE : DEF_STANDARD, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE);
+      if (full && this._titleCounter % 4 === 0) this.handle.requestDataOnSimObject(REQ_XPDR, DEF_XPDR, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE);
+      if (this._titleCounter++ % 4 === 0) {
         this.handle.requestDataOnSimObject(REQ_TITLE, DEF_TITLE, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE);
       }
     } catch (e) {
@@ -165,12 +172,14 @@ class Sim extends EventEmitter {
       return;
     }
     if (d.requestID === REQ_XPDR) { this.xpdr = d.data.readFloat64(); return; }
-    if (d.requestID !== REQ_STATE) return;
+    if (d.requestID !== REQ_STATE && d.requestID !== REQ_STANDARD) return;
+    if (d.requestID === REQ_STATE && !this.useLvars(this.title)) return;
+    const s = { lv: {} };
+    try {
+      for (const [key] of SIMVARS) s[key] = d.data.readFloat64();
+      if (d.requestID === REQ_STATE) for (const lv of this.lvars) s.lv[lv] = d.data.readFloat64();
+    } catch { return; }
     this._lastData = Date.now(); this._gotData = true;
-    const s = {};
-    for (const [key] of SIMVARS) s[key] = d.data.readFloat64();
-    s.lv = {};
-    for (const lv of this.lvars) s.lv[lv] = d.data.readFloat64();
     s.onGround = s.onGround > 0.5;
     s.parkBrake = s.parkBrake > 0.5;
     s.enginesRunning = (s.eng1 > 0.5 ? 1 : 0) + (s.eng2 > 0.5 ? 1 : 0);

@@ -5,11 +5,12 @@
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class Aircraft {
-  constructor({ profile, fenix, sim, log }) {
+  constructor({ profile, fenix, sim, log, canWrite = () => true }) {
     this.profile = profile;
     this.fenix = fenix;
     this.sim = sim;
     this.log = log || (() => {});
+    this.canWrite = canWrite;
     this.demo = null; // en mode démo, objet qui reçoit les écritures
   }
 
@@ -23,6 +24,7 @@ class Aircraft {
   // sinon par l'interface du Fenix.
   async write(lvar, value) {
     if (this.demo) { this.demo.write(lvar, value); return true; }
+    if (!this.canWrite()) return false;
     try {
       this.sim.writeLvar(lvar, value);
       return true;
@@ -39,6 +41,7 @@ class Aircraft {
 
   async read(lvar) {
     if (this.demo) return this.demo.read(lvar);
+    if (!this.canWrite()) return null;
     const v = this.sim.readLvar(lvar);
     if (v !== null) return v;
     try { return await this.fenix.readSwitch(lvar); } catch { return null; }
@@ -83,6 +86,7 @@ class Aircraft {
   }
 
   async writeCounter(lvar, value) {
+    if (!this.demo && !this.canWrite()) return false;
     this._counters = this._counters || {};
     this._counters[lvar] = { v: value, t: Date.now() };
     if (this.demo) { this.demo.write(lvar, value); return true; }
@@ -212,12 +216,13 @@ class Aircraft {
     const c = String(code || '').trim();
     if (!/^[0-7]{4}$/.test(c)) { this.log(`Transpondeur : code invalide « ${c} »`); return false; }
     if (this.demo) { this.demo.lv.N_FREQ_XPDR_SELECTED = Number(c); return true; }
-    if (!this.sim.connected) { this.log('Transpondeur : simulateur non connecté'); return false; }
+    if (!this.canWrite() || !this.sim.connected) { this.log('Transpondeur : simulateur non connecté au Fenix'); return false; }
     for (const d of c) {
       const k = 'S_PED_ATC_' + d;
       try { await this.write(k, 1); await wait(120); await this.write(k, 0); await wait(250); } catch (e) { /* on passe à la commande standard */ }
     }
     await wait(900);
+    if (!this.canWrite()) return false;
     let how = 'clavier';
     if (!this.squawkIs(c)) {
       how = 'commande standard';
@@ -232,10 +237,12 @@ class Aircraft {
   async mcduKey(key) {
     const name = `S_CDU${this.profile.mcduSide}_KEY_${key}`;
     if (this.demo) { this.demo.mcduKey(key); return true; }
+    if (!this.canWrite()) return false;
     // touches du MCDU : par l'interface du Fenix (comme les logiciels qui pilotent déjà son MCDU)
     try {
       await this.fenix.writeInt(name, 1);
       await wait(60);
+      if (!this.canWrite()) return false;
       await this.fenix.writeInt(name, 0);
       await wait(150);
       return true;

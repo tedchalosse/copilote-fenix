@@ -1,9 +1,9 @@
-name: Publier une version
+name: Compiler le Copilote PMDG 777
 on:
   push:
-    branches: ['test-preparation-arrivee-0.6.0-test.7']
+    branches: ['test-pmdg-777-0.6.0-test.8']
 permissions:
-  contents: write
+  contents: read
 jobs:
   release:
     runs-on: windows-latest
@@ -15,7 +15,7 @@ jobs:
       - name: Vérifier la préversion
         shell: bash
         run: |
-          test "$(node -p "require('./package.json').version")" = "0.6.0-test.7"
+          test "$(node -p "require('./package.json').version")" = "0.6.0-test.8"
       - name: Installer les dépendances
         run: npm ci
       - name: Tests
@@ -25,15 +25,8 @@ jobs:
         run: npx --no-install electron test/volume.cjs
       - name: Fabriquer l'installateur
         run: npm run dist
-      - name: Publier la release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          V=$(node -p "require('./package.json').version")
-          node build-res/release-notes.js > notes.md
-          if gh release view "v$V" >/dev/null 2>&1; then echo "La release v$V existe déjà."; exit 0; fi
-          ls dist/*.yml || true
-          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
-          [ -f dist/latest.yml ] || cp dist/test.yml dist/latest.yml
-          gh release create "v$V" --prerelease --latest=false --target "$GITHUB_SHA" --title "Copilote Fenix $V (test)" --notes-file notes.md "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/latest.yml dist/test.yml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Copilote-0.6.0-test.8-PMDG-777
+          path: dist/Copilote-Fenix-Setup-0.6.0-test.8.exe
+          if-no-files-found: error

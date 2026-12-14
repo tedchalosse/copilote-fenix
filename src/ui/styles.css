@@ -22,7 +22,7 @@
 html, body { margin: 0; height: 100%; }
 body { background: var(--bg) url('assets/fond.webp') center 30% / cover no-repeat fixed; color: var(--navy); font: 14px/1.45 var(--body); display: flex; flex-direction: column; }
 button { font: inherit; cursor: pointer; }
-.hidden { display: none !important; }
+.hidden, .pmdg-mode .fenix-only { display: none !important; }
 
 .top { background: var(--navy); color: #fff; display: flex; align-items: center; gap: 16px; padding: 10px 20px; flex-wrap: wrap; }
 .brand { display: flex; align-items: center; gap: 10px; }

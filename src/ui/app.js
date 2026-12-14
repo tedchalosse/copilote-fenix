@@ -127,8 +127,27 @@ function showGsx(g) {
   chip('chipGsx', !g.active ? '' : running ? 'mid' : 'on', !g.active ? 'GSX non détecté' : running ? `GSX : ${running[1].toLowerCase()} ${g[running[0]] === 4 ? 'demandé' : 'en cours'}` : 'GSX détecté');
 }
 
+let activePmdgSpeeds = null;
+const pmdgHint = 'Recopie les vitesses de ton FMC avant le roulage.';
+$('pmdgForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  try {
+    const result = await api.setPmdgSpeeds($('pmdgV1').valueAsNumber, $('pmdgVr').valueAsNumber);
+    if (!result.ok) $('pmdgSpeeds').textContent = result.error;
+  } catch { $('pmdgSpeeds').textContent = 'Les vitesses n’ont pas pu être enregistrées.'; }
+});
+function showPmdgSpeeds(speeds) {
+  const key = speeds ? speeds.v1 + '/' + speeds.vr : null;
+  if (key === activePmdgSpeeds) return;
+  activePmdgSpeeds = key;
+  $('pmdgSpeeds').textContent = speeds ? `Armées · V1 ${speeds.v1} kt · VR ${speeds.vr} kt` : pmdgHint;
+  $('pmdgV1').value = speeds ? speeds.v1 : '';
+  $('pmdgVr').value = speeds ? speeds.vr : '';
+}
+
 function showView(p) {
   showGsx(p.gsx);
+  if (!status.demo && status.aircraftProfile === 'pmdg777') showPmdgSpeeds(p.pmdgSpeeds);
   const v = p.view;
   tileDefs.forEach(([, fn], i) => { try { $('tile' + i).textContent = fn(v); } catch { $('tile' + i).textContent = '—'; } });
   const s = p.state;
@@ -164,15 +183,25 @@ function chip(id, cls, text) {
   c.querySelector('span').textContent = text;
 }
 function showStatus(s) {
+  const pmdg = !s.demo && s.aircraftProfile === 'pmdg777';
+  const pmdgWas = !status.demo && status.aircraftProfile === 'pmdg777';
   status = s;
+  document.body.classList.toggle('pmdg-mode', pmdg);
+  $('pmdgCard').classList.toggle('hidden', !pmdg);
+  if (pmdg && !pmdgWas) {
+    document.querySelector('[data-tab=vol]').click();
+    $('pmdgSpeeds').textContent = pmdgHint;
+    $('pmdgForm').reset();
+  }
+  if (!pmdg) showPmdgSpeeds(null);
   if (s.demo) {
     chip('chipSim', 'mid', 'Démo en cours');
     chip('chipFenix', 'mid', 'Fenix simulé');
     chip('chipAc', 'mid', 'A320 de démo');
   } else {
     chip('chipSim', s.sim ? 'on' : 'bad', s.sim ? 'MSFS 2024 connecté' : 'MSFS non connecté');
-    chip('chipFenix', s.fenix ? 'on' : 'bad', s.fenix ? 'Interface Fenix OK' : 'Interface Fenix absente');
-    chip('chipAc', !s.sim ? '' : s.recognized ? 'on' : 'mid', !s.sim ? 'Avion' : s.recognized ? 'Fenix A320 reconnu' : 'Avion non reconnu');
+    chip('chipFenix', pmdg ? '' : s.fenix ? 'on' : 'bad', pmdg ? 'Profil annonces' : s.fenix ? 'Interface Fenix OK' : 'Interface Fenix absente');
+    chip('chipAc', !s.sim ? '' : s.recognized ? 'on' : 'mid', !s.sim ? 'Avion' : pmdg ? 'PMDG 777 reconnu' : s.recognized ? 'Fenix A320 reconnu' : 'Avion non reconnu');
   }
   const d = $('demoBtn');
   d.textContent = s.demo ? 'Arrêter la démo' : 'Vol de démonstration';
@@ -401,7 +430,7 @@ api.on('settings', fillSettings);
 api.on('atc', showAtc);
 
 refreshVoiceStatus();
-addBubble({ kind: 'info', fr: 'Bonjour ! Lance MSFS 2024 avec le Fenix : je me connecte tout seul. Pour me voir travailler sans le simu, clique sur « Vol de démonstration ».', t: Date.now() });
+addBubble({ kind: 'info', fr: 'Bonjour ! Lance MSFS 2024 avec le Fenix ou le PMDG 777 pour sélectionner son profil. Pour me voir travailler sans le simu, clique sur « Vol de démonstration ».', t: Date.now() });
 
 // ---------- mises à jour et nouveautés ----------
 api.on('update', (u) => { const b = $('updateBtn'); b.hidden = false; b.textContent = `Version ${u.version} prête : redémarrer pour l'installer`; });

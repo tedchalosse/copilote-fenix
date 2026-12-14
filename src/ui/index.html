@@ -11,7 +11,7 @@
   <div class="brand">
     <span class="flag" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="name">COPILOTE</span>
-    <span class="sub">Fenix A320 · version test</span>
+    <span class="sub">Fenix A320 et PMDG 777 · version test</span>
   </div>
   <div class="chips">
     <span class="chip" id="chipSim"><b class="dot"></b><span>MSFS 2024</span></span>
@@ -29,7 +29,7 @@
 
 <nav class="tabs" role="tablist">
   <button type="button" role="tab" class="tab active" data-tab="vol">En vol</button>
-  <button type="button" role="tab" class="tab" data-tab="checklists">Checklists</button>
+  <button type="button" role="tab" class="tab fenix-only" data-tab="checklists">Checklists</button>
   <button type="button" role="tab" class="tab" data-tab="reglages">Réglages</button>
   <div class="sound-strip" role="group" aria-label="Volume Copilote">
     <button id="outputMute" type="button" aria-label="Mode muet" aria-pressed="false">
@@ -79,7 +79,7 @@
           <div class="feed" id="feed" aria-live="polite"></div>
         </div>
 
-        <div class="card mcducard">
+        <div class="card mcducard fenix-only">
           <div class="cardhead">
             <span class="label">LECTURE MCDU · CÔTÉ DROIT</span>
             <span class="tag" id="mcduTag">En attente</span>
@@ -98,12 +98,24 @@
       </div>
 
       <aside class="col side">
-        <div class="card">
+        <div class="card hidden" id="pmdgCard">
+          <div class="cardhead"><span class="label">PMDG 777</span><span class="tag ok">Annonces</span></div>
+          <p class="hint">Les annonces suivent la télémétrie de MSFS. Tu gardes la main sur le cockpit.</p>
+          <form id="pmdgForm">
+            <div class="grid2">
+              <label class="field"><span>V1 (kt)</span><input id="pmdgV1" type="number" min="80" max="220" required></label>
+              <label class="field"><span>VR (kt)</span><input id="pmdgVr" type="number" min="80" max="220" required></label>
+            </div>
+            <button type="submit" class="btn primary">Armer V1 et Rotate</button>
+            <p class="hint" id="pmdgSpeeds" role="status">Recopie les vitesses de ton FMC avant le roulage.</p>
+          </form>
+        </div>
+        <div class="card fenix-only">
           <div class="cardhead"><span class="label">ÉTAT DE L'AVION</span></div>
           <div class="tiles" id="tiles"></div>
         </div>
 
-        <div class="card">
+        <div class="card fenix-only">
           <div class="cardhead">
             <span class="label">ORDRES</span>
             <button type="button" class="mic" id="micBtn" aria-label="Parler au copilote">
@@ -139,12 +151,12 @@
           </div>
         </div>
 
-        <div class="card" id="gsxCard">
+        <div class="card fenix-only" id="gsxCard">
           <div class="cardhead"><span class="label">SERVICES GSX</span><span class="tag" id="gsxTag">Non détecté</span></div>
           <div class="gsxlist" id="gsxList"></div>
         </div>
 
-        <div class="card">
+        <div class="card fenix-only">
           <div class="cardhead"><span class="label">MODE ATC</span></div>
           <div class="radios" id="atcRadios">
             <label><input type="radio" name="atc" value="auto"> Automatique <small id="atcAutoNote"></small></label>

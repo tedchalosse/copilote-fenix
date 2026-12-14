@@ -12,6 +12,7 @@ const { Aircraft } = require('./src/core/aircraft');
 const { Copilot, CHECKLISTS } = require('./src/core/copilot');
 const { DemoFlight } = require('./src/core/demo');
 const profile = require('./src/profiles/fenix-a320.json');
+const { Pmdg777, match: matchPmdg777 } = require('./src/profiles/pmdg-777');
 const { GSX_VARS } = require('./src/core/gsx');
 const { AtcLat } = require('./src/core/atc-lat');
 const { Voice, COPILOT_VOICES, readAtcKey } = require('./src/core/voice');
@@ -65,7 +66,10 @@ function send(channel, payload) {
 // ---------- moteur ----------
 const sim = new Sim(log);
 const fenix = new FenixApi(log);
-const aircraft = new Aircraft({ profile, fenix, sim, log });
+const aircraft = new Aircraft({ profile, fenix, sim, log,
+  canWrite: () => !demo && status.aircraftProfile === 'fenix' && sim.connected && aircraftProfile(sim.title) === 'fenix'
+});
+const pmdg = new Pmdg777((en, fr) => copilot.say(en, fr));
 const atcLat = new AtcLat(log);
 let voice = null;
 let speechChain = Promise.resolve();
@@ -97,20 +101,35 @@ function speak(text) {
 let copilot = null;
 let copilotSafeSettings = () => ({});
 let demo = null;
-let status = { sim: false, fenix: false, aircraft: null, recognized: false, demo: false };
+let status = { sim: false, fenix: false, aircraft: null, aircraftProfile: null, recognized: false, demo: false };
 
 function setStatus(patch) {
   status = { ...status, ...patch };
   send('status', status);
 }
 
-function recognized(title) {
-  const t = String(title || '').toLowerCase();
-  return profile.match.some((m) => t.includes(m));
+function aircraftProfile(title) {
+  const name = String(title || '');
+  if (matchPmdg777(name)) return 'pmdg777';
+  return profile.match.some((m) => name.toLowerCase().includes(m)) ? 'fenix' : null;
+}
+
+function fenixSelected() {
+  return !!demo || (status.aircraftProfile === 'fenix' && sim.connected && aircraftProfile(sim.title) === 'fenix');
+}
+
+function resetAircraft() {
+  pmdg.reset();
+  copilot.cancelFlight();
+  copilot.mcduScreen = null;
+  copilot.prev = null;
+  copilot.state = null;
+  aircraft._counters = {};
 }
 
 function wireCopilot() {
   copilot = new Copilot({ aircraft, profile, settings: loadSettings(), log });
+  copilot.paused = true;
   const safe = (s) => ({ ...s, speech: { ...(s.speech || {}), key: s.speech && s.speech.key ? '__set__' : '' } });
   for (const ev of ['bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'atc']) {
     copilot.on(ev, (p) => send(ev, p));
@@ -120,24 +139,37 @@ function wireCopilot() {
   copilot.on('settings', (s) => { saveSettings(s); registerShortcut(); applyVoiceKey(); });
   copilot.on('bubble', (b) => { if (b.en && b.kind !== 'atc') speak(b.en); });
 
-  sim.setLvars([...profile.watch, ...Object.values(GSX_VARS)]);
+  sim.setLvars([...profile.watch, ...Object.values(GSX_VARS)], title => aircraftProfile(title) === 'fenix');
   sim.on('connection', (v) => {
     log(`Simulateur ${v ? 'connecté' : 'déconnecté'}`);
-    setStatus({ sim: v });
+    if (!v && !demo) {
+      copilot.paused = true;
+      if (status.aircraftProfile) resetAircraft();
+      setStatus({ sim: false, recognized: false, aircraftProfile: null, aircraft: null });
+    } else setStatus({ sim: v });
   });
   sim.on('state', (s) => {
     if (demo) return;
-    const ok = recognized(s.title);
-    if (ok !== status.recognized || s.title !== status.aircraft) setStatus({ recognized: ok, aircraft: s.title });
-    copilot.paused = !ok;
-    copilot.onState(s);
+    const selected = aircraftProfile(s.title);
+    if (selected !== status.aircraftProfile) {
+      copilot.paused = true;
+      resetAircraft();
+    }
+    if (selected !== status.aircraftProfile || s.title !== status.aircraft) {
+      setStatus({ recognized: !!selected, aircraft: s.title, aircraftProfile: selected });
+    }
+    copilot.paused = selected !== 'fenix';
+    if (selected === 'pmdg777') {
+      const phase = pmdg.update(s);
+      send('view', { view: {}, phase, state: s, pmdgSpeeds: pmdg.speeds });
+    } else if (selected === 'fenix') copilot.onState(s);
   });
   fenix.on('connection', (v) => {
     log(`Interface Fenix ${v ? 'connectée' : 'déconnectée'}`);
     setStatus({ fenix: v });
   });
-  fenix.on('screen', (side, xml) => { if (!demo) copilot.onMcduScreen(side, xml); });
-  atcLat.on('state', (st) => { if (!demo) copilot.setAtcLat(st, atcLat); });
+  fenix.on('screen', (side, xml) => { if (!demo && fenixSelected()) copilot.onMcduScreen(side, xml); });
+  atcLat.on('state', (st) => { if (!demo && fenixSelected()) copilot.setAtcLat(st, atcLat); });
   atcLat.on('connection', (v) => { if (!v) copilot.setAtcLat(null, atcLat); });
   sim.start();
   fenix.start();
@@ -146,6 +178,7 @@ function wireCopilot() {
 
 function startDemo() {
   stopDemo();
+  resetAircraft();
   demo = new DemoFlight();
   aircraft.demo = demo;
   copilot.phase = null;
@@ -170,9 +203,9 @@ function stopDemo() {
   aircraft.demo = null;
   copilot.timeScale = 1;
   copilot.settleMs = 8000;
-  copilot.phase = null;
-  copilot.flight = {};
-  setStatus({ demo: false });
+  copilot.paused = true;
+  resetAircraft();
+  setStatus({ demo: false, recognized: false, aircraftProfile: null, aircraft: null });
 }
 
 // ---------- Beyond ATC ----------
@@ -297,7 +330,17 @@ app.whenReady().then(async () => {
   detectBeyond();
   setInterval(detectBeyond, 20000);
 
-  ipcMain.handle('cmd', (_e, c) => copilot.cmd(c));
+  ipcMain.handle('cmd', (_e, c) => {
+    if (fenixSelected()) return copilot.cmd(c);
+    copilot.info(status.aircraftProfile === 'pmdg777' ? 'Sur le PMDG 777, les commandes restent au pilote.' : 'Aucun Fenix reconnu pour cette commande.');
+    return false;
+  });
+  ipcMain.handle('pmdg:speeds', (_e, v1, vr) => {
+    if (demo || !sim.connected || status.aircraftProfile !== 'pmdg777' || aircraftProfile(sim.title) !== 'pmdg777') {
+      return { ok: false, error: 'Charge un PMDG 777 dans le simulateur.' };
+    }
+    return pmdg.setSpeeds(v1, vr);
+  });
   ipcMain.handle('changelog', () => { try { return require('./src/changelog.json'); } catch (e) { return []; } });
 
   // mises à jour : l'appli installée vérifie les nouvelles versions publiées sur GitHub (au lancement puis toutes les 4 h)
@@ -315,12 +358,12 @@ app.whenReady().then(async () => {
       ipcMain.handle('install-update', () => autoUpdater.quitAndInstall());
     } catch (e) { /* pas de mise à jour possible */ }
   }
-  ipcMain.handle('answer', (_e, yes) => copilot.answer(!!yes));
-  ipcMain.handle('checklist:start', (_e, id) => copilot.startChecklist(id));
-  ipcMain.handle('checklist:answer', () => copilot.checklistAnswer());
+  ipcMain.handle('answer', (_e, yes) => fenixSelected() && copilot.answer(!!yes));
+  ipcMain.handle('checklist:start', (_e, id) => fenixSelected() && copilot.startChecklist(id));
+  ipcMain.handle('checklist:answer', () => fenixSelected() && copilot.checklistAnswer());
   ipcMain.handle('checklist:stop', () => copilot.stopChecklist());
   ipcMain.handle('settings:update', (_e, s) => copilot.updateSettings(s));
-  ipcMain.handle('flight:cancel', () => copilot.cancelFlight());
+  ipcMain.handle('flight:cancel', () => { resetAircraft(); return true; });
   ipcMain.handle('demo:start', () => startDemo());
   ipcMain.handle('demo:stop', () => stopDemo());
   ipcMain.handle('log:open', () => shell.showItemInFolder(logPath));

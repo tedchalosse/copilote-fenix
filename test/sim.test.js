@@ -37,3 +37,26 @@ test('connexion : état transmis à l\'appli et reconnexion', { timeout: 20000 }
     delete require.cache[require.resolve('../src/core/sim')];
   }
 });
+
+test('le profil PMDG reçoit la télémétrie standard sans variables Fenix', () => {
+  const { Sim, SIMVARS } = require('../src/core/sim');
+  const requests = [];
+  const sim = new Sim(() => {});
+  sim.title = 'PMDG 777-300ER';
+  sim.handle = { requestDataOnSimObject(id) { requests.push(id); } };
+  sim._titleCounter = 0;
+  sim.setLvars(['S_MIP_GEAR'], (title) => title.includes('Fenix'));
+  sim._request();
+  assert.deepEqual(requests, [4, 2]);
+  let data;
+  sim.on('state', s => { data = s; });
+  let read = 0;
+  sim._onData({ requestID: 4, data: { readFloat64() { read++; return 0; } } });
+  assert.equal(read, SIMVARS.length);
+  assert.deepEqual(data.lv, {});
+  assert.equal(data.title, 'PMDG 777-300ER');
+  sim.title = 'Fenix A320';
+  requests.length = 0;
+  sim._request();
+  assert.deepEqual(requests, [1]);
+});
