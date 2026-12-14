@@ -349,3 +349,36 @@ test('la clairance confirmée manuellement allume les feux sans liaison ATC', as
   assert.strictEqual(demo.lv.S_OH_EXT_LT_NOSE, 1);
   assert.strictEqual(demo.lv.S_OH_EXT_LT_RWY_TURNOFF, 1);
 });
+
+test('annonce à 1000 ft : train, volets et données manquantes', () => {
+  for (const [lever, gearPos, flaps, expectedFlaps, warnings] of [
+    [1, 1, 4, 'FULL', []],
+    [1, 1, 3, '3', []],
+    [1, 1, 2, 'FULL', ['volets sur 2, FULL attendu']],
+    [1, 1, 4, '3', ['volets sur FULL, 3 attendu']],
+    [0, 0, 2, 'FULL', ['levier de train sur UP', 'train avant pas complètement sorti', 'volets sur 2, FULL attendu']],
+    [1, 0.55, 4, 'FULL', ['train avant pas complètement sorti']],
+    [1, undefined, undefined, 'FULL', ['position du train indisponible', 'position du sélecteur de volets indisponible']]
+  ]) {
+    const { co, demo } = setup(true);
+    const messages = [], journal = [];
+    co.log = line => journal.push(line);
+    co.on('bubble', message => messages.push(message));
+    co.ask = () => {}; // vérifie l'annonce, indépendamment des propositions de configuration
+    co.updateSettings({ landingFlaps: expectedFlaps });
+    co.phase = 'APPROACH';
+    const lv = { ...demo.lv, S_MIP_GEAR: lever, S_FC_FLAPS: flaps };
+    co.onState({ ...co.state, agl: 1010, ias: 160, gearPos, lv });
+    co.onState({ ...co.state, agl: 990 });
+    co.onState({ ...co.state, agl: 980 });
+    const calls = messages.filter(message => message.fr.startsWith('1000 pieds'));
+    assert.strictEqual(calls.length, 1);
+    assert.ok(journal.some(line => line.includes('Configuration à 1000 ft') && line.includes('attendu=' + expectedFlaps)));
+    if (warnings.length) {
+      assert.strictEqual(calls[0].kind, 'warn');
+      for (const reason of warnings) assert.ok(calls[0].fr.includes(reason), calls[0].fr);
+    } else {
+      assert.strictEqual(calls[0].fr, '1000 pieds, train et volets vérifiés');
+    }
+  }
+});

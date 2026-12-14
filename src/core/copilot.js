@@ -645,9 +645,20 @@ class Copilot extends EventEmitter {
     }
     if (this.crossed('agl', 1000, -1)) {
       this.once('c1000', () => {
-        const landing = this.settings.landingFlaps === 'FULL' ? 4 : 3;
-        if (v.gear === 'down' && v.flaps >= landing) this.say('One thousand, stabilized', '1000 pieds, stabilisé');
-        else this.warn('One thousand, not stabilized', '1000 pieds : configuration incomplète');
+        const landing = this.settings.landingFlaps === 'FULL' ? 'FULL' : '3';
+        const lever = Number.isFinite(s.lv?.S_MIP_GEAR) ? v.gear : null;
+        const noseGear = Number.isFinite(s.gearPos) && s.gearPos >= 0 && s.gearPos <= 1 ? s.gearPos : null;
+        const flaps = FLAP_NAMES[v.flaps] || null;
+        const issues = [];
+        if (lever === 'up') issues.push(['gear lever up', 'levier de train sur UP']);
+        if (noseGear === null && lever !== 'up') issues.push(['gear position unavailable', 'position du train indisponible']);
+        if (noseGear !== null && noseGear < 0.99) issues.push(['nose gear not fully extended', 'train avant pas complètement sorti']);
+        if (!flaps) issues.push(['flap setting unavailable', 'position du sélecteur de volets indisponible']);
+        else if (flaps !== landing) issues.push([`flaps ${flaps.toLowerCase()}, ${landing.toLowerCase()} expected`, `volets sur ${flaps}, ${landing} attendu`]);
+        this.log(`Configuration à 1000 ft | IAS=${s.ias ?? '—'} kt | levier=${lever ?? '—'} | train avant=${noseGear === null ? '—' : Math.round(noseGear * 100) + ' %'} | volets=${flaps ?? '—'}, attendu=${landing}`);
+        if (issues.length) this.warn('One thousand, ' + issues.map(([en]) => en).join(', '),
+          '1000 pieds, ' + issues.map(([, fr]) => fr).join(', '));
+        else this.say('One thousand, configuration checked', '1000 pieds, train et volets vérifiés');
       });
     }
   }

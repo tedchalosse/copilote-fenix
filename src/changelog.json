@@ -1,4 +1,5 @@
 [
+  {"version": "0.6.0-test.6", "date": "2026-12-14", "added": ["À 1 000 pieds, Max précise les écarts détectés sur le train et le sélecteur de volets et consigne les valeurs dans le journal."], "fixed": ["Le contrôle train et volets ne conclut plus à lui seul que l’approche est stabilisée."], "removed": []},
   {"version": "0.6.0-test.5", "date": "2026-12-14", "added": ["Clairance roulage reçue pour allumer les feux sans l’ATC Les Ailes Tricolores.", "Après la clairance de roulage, Max règle NOSE sur TAXI et allume RWY TURN OFF dès que le repoussage est terminé."], "fixed": [], "removed": []},
   {"version": "0.6.0-test.4", "date": "2026-12-13", "added": ["Le Copilote peut demander un palier lu dans le MCDU en croisière. L’autorisation ATC reste requise pour régler le FCU."], "removed": [], "fixed": []},
   {"version": "0.6.0-test.3", "date": "2026-12-13", "added": ["Volume de sortie de 0 à 100 % et bouton muet dans la barre des onglets. Le réglage est mémorisé sur ce PC."], "removed": [], "fixed": []},
