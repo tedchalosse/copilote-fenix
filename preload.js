@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('copilote', {
     ipcRenderer.on(channel, (_e, payload) => fn(payload));
   },
   cmd: (c) => ipcRenderer.invoke('cmd', c),
+  pmdgCommand: (key, value) => ipcRenderer.invoke('pmdg:command', key, value),
   setPmdgSpeeds: (v1, vr) => ipcRenderer.invoke('pmdg:speeds', v1, vr),
   answer: (yes) => ipcRenderer.invoke('answer', yes),
   startChecklist: (id) => ipcRenderer.invoke('checklist:start', id),

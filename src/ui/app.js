@@ -145,9 +145,60 @@ function showPmdgSpeeds(speeds) {
   $('pmdgVr').value = speeds ? speeds.vr : '';
 }
 
+let pmdgCommandBusy = false;
+let pmdgSdkReady = false;
+const pmdgButtons = document.querySelectorAll('[data-pmdg], [data-pmdg-submit]');
+function refreshPmdgButtons() {
+  for (const button of pmdgButtons) button.disabled = pmdgCommandBusy || !pmdgSdkReady;
+}
+async function sendPmdgCommand(key, value) {
+  if (pmdgCommandBusy) return;
+  pmdgCommandBusy = true;
+  refreshPmdgButtons();
+  $('pmdgCommandStatus').textContent = 'Vérification dans le cockpit…';
+  try {
+    const result = await api.pmdgCommand(key, value);
+    $('pmdgCommandStatus').textContent = result.text || result.error;
+  } catch { $('pmdgCommandStatus').textContent = 'La commande n’a pas pu être confirmée.'; }
+  finally { pmdgCommandBusy = false; refreshPmdgButtons(); }
+}
+document.querySelectorAll('[data-pmdg]').forEach(button => button.addEventListener('click', () => {
+  const { pmdg: key, value } = button.dataset;
+  sendPmdgCommand(key, key === 'gear' ? value : value === 'true');
+}));
+for (const [form, field, key] of [
+  ['pmdgFlapsForm', 'pmdgFlaps', 'flaps'], ['pmdgAltitudeForm', 'pmdgAltitude', 'altitude'], ['pmdgHeadingForm', 'pmdgHeading', 'heading']
+]) {
+  $(form).addEventListener('submit', event => { event.preventDefault(); sendPmdgCommand(key, Number($(field).value)); });
+}
+
+function showPmdgData(data) {
+  const panel = data?.panel;
+  const cdu = data?.cdu;
+  pmdgSdkReady = !!panel;
+  refreshPmdgButtons();
+  $('pmdgSdkBadge').textContent = panel ? 'SDK relié' : 'SDK en attente';
+  $('pmdgSdkBadge').classList.toggle('ok', !!panel);
+  $('pmdgCduState').textContent = cdu ? 'En direct' : 'En attente du CDU';
+  const lines = cdu?.join('\n') || '—';
+  if ($('pmdgCdu').textContent !== lines) $('pmdgCdu').textContent = lines;
+  const kt = value => value == null ? '—' : value + ' kt';
+  const nm = value => value == null ? '—' : value.toFixed(1) + ' NM';
+  $('pmdgFmcV').textContent = panel ? [panel.v1, panel.vr, panel.v2].map(kt).join(' / ') : '—';
+  $('pmdgVref').textContent = kt(panel?.vref);
+  $('pmdgTod').textContent = nm(panel?.tod);
+  $('pmdgDest').textContent = nm(panel?.destination);
+  $('pmdgFlapsCurrent').textContent = panel ? (panel.flaps || 'UP') : '—';
+  $('pmdgAltitudeCurrent').textContent = panel ? panel.altitude + ' ft' : '—';
+  $('pmdgHeadingCurrent').textContent = panel ? panel.heading + '°' : '—';
+}
+
 function showView(p) {
   showGsx(p.gsx);
-  if (!status.demo && status.aircraftProfile === 'pmdg777') showPmdgSpeeds(p.pmdgSpeeds);
+  if (!status.demo && status.aircraftProfile === 'pmdg777') {
+    showPmdgSpeeds(p.pmdgSpeeds);
+    showPmdgData(p.pmdgData);
+  }
   const v = p.view;
   tileDefs.forEach(([, fn], i) => { try { $('tile' + i).textContent = fn(v); } catch { $('tile' + i).textContent = '—'; } });
   const s = p.state;
@@ -187,7 +238,11 @@ function showStatus(s) {
   const pmdgWas = !status.demo && status.aircraftProfile === 'pmdg777';
   status = s;
   document.body.classList.toggle('pmdg-mode', pmdg);
-  $('pmdgCard').classList.toggle('hidden', !pmdg);
+  for (const id of ['pmdgCard', 'pmdgCommands', 'pmdgFmcCard']) $(id).classList.toggle('hidden', !pmdg);
+  if (pmdg !== pmdgWas) {
+    showPmdgData(null);
+    $('pmdgCommandStatus').textContent = '';
+  }
   if (pmdg && !pmdgWas) {
     document.querySelector('[data-tab=vol]').click();
     $('pmdgSpeeds').textContent = pmdgHint;
@@ -200,7 +255,7 @@ function showStatus(s) {
     chip('chipAc', 'mid', 'A320 de démo');
   } else {
     chip('chipSim', s.sim ? 'on' : 'bad', s.sim ? 'MSFS 2024 connecté' : 'MSFS non connecté');
-    chip('chipFenix', pmdg ? '' : s.fenix ? 'on' : 'bad', pmdg ? 'Profil annonces' : s.fenix ? 'Interface Fenix OK' : 'Interface Fenix absente');
+    chip('chipFenix', pmdg ? '' : s.fenix ? 'on' : 'bad', pmdg ? 'Profil Boeing' : s.fenix ? 'Interface Fenix OK' : 'Interface Fenix absente');
     chip('chipAc', !s.sim ? '' : s.recognized ? 'on' : 'mid', !s.sim ? 'Avion' : pmdg ? 'PMDG 777 reconnu' : s.recognized ? 'Fenix A320 reconnu' : 'Avion non reconnu');
   }
   const d = $('demoBtn');
@@ -235,7 +290,7 @@ const AUTO_LABELS = {
   baro: 'Altimètres (STD / QNH)', spoilers: 'Spoilers', approachPhase: 'Phase d\'approche (MCDU) — décoché : il te le rappelle seulement',
   stepClimb: 'Paliers en mode autonome', flows: 'Procédures au sol', gsx: 'Réactions aux services GSX', apuDeparture: 'APU au départ (fin d\'embarquement)', squawk: 'Transpondeur donné par mon ATC', atcAltitude: 'Niveaux autorisés par mon ATC (FCU)', perfApprCheck: 'Contrôle et relecture de ta PERF APPR', baroBoth: 'Régler aussi TON altimètre (sinon il ne règle que le sien et recoupe, comme en vrai)',
 };
-$('autoChecks').innerHTML = '<div class="label" style="margin-bottom:2px">LE COPILOTE AGIT TOUT SEUL POUR</div>' +
+$('autoChecks').innerHTML = '<div class="label" style="margin-bottom:2px">AUTOMATISMES DU PROFIL FENIX</div>' +
   Object.entries(AUTO_LABELS).map(([k, l]) => `<label><input type="checkbox" data-auto="${k}"> ${l}</label>`).join('');
 
 function fillSettings(s) {

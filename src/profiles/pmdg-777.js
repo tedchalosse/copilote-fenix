@@ -14,6 +14,7 @@ class Pmdg777 {
     this.phase = null;
     this.readyAt = null;
     this.speeds = null;
+    this.fmcSpeeds = null;
     this.takeoffArmed = false;
     this.departing = false;
     this.landing = false;
@@ -29,6 +30,13 @@ class Pmdg777 {
     this.speeds = { v1, vr };
     return { ok: true, speeds: this.speeds };
   }
+
+  setFmcSpeeds(panel) {
+    const { v1, vr } = panel || {};
+    this.fmcSpeeds = Number.isInteger(v1) && Number.isInteger(vr) && v1 >= 80 && vr >= v1 && vr <= 220 ? { v1, vr } : null;
+  }
+
+  get takeoffSpeeds() { return this.speeds || this.fmcSpeeds; }
 
   call(key, en, fr) {
     if (this.called.has(key)) return;
@@ -75,8 +83,9 @@ class Pmdg777 {
       if (this.takeoffArmed && s.gs >= 45 && s.ias >= 55 && s.gs > prev.gs) this.departing = true;
       if (this.departing) {
         if (s.ias >= 80) this.call('takeoff80', 'Eighty knots', '80 nœuds au décollage');
-        if (this.speeds && s.ias >= this.speeds.v1) this.call('v1', 'V one', 'V1');
-        if (this.speeds && s.ias >= this.speeds.vr) this.call('vr', 'Rotate', 'Rotation');
+        const speeds = this.takeoffSpeeds;
+        if (speeds && s.ias >= speeds.v1) this.call('v1', 'V one', 'V1');
+        if (speeds && s.ias >= speeds.vr) this.call('vr', 'Rotate', 'Rotation');
         return this.phase = 'TAKEOFF';
       }
       return this.phase = s.gs < 3 ? 'PARKED' : this.phase === 'TAXI_IN' ? 'TAXI_IN' : 'TAXI_OUT';

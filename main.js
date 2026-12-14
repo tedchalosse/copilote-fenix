@@ -13,6 +13,8 @@ const { Copilot, CHECKLISTS } = require('./src/core/copilot');
 const { DemoFlight } = require('./src/core/demo');
 const profile = require('./src/profiles/fenix-a320.json');
 const { Pmdg777, match: matchPmdg777 } = require('./src/profiles/pmdg-777');
+const { PmdgSdk } = require('./src/profiles/pmdg-777-sdk');
+const { PmdgChecklists, CHECKLISTS: PMDG_CHECKLISTS } = require('./src/profiles/pmdg-777-checklists');
 const { GSX_VARS } = require('./src/core/gsx');
 const { AtcLat } = require('./src/core/atc-lat');
 const { Voice, COPILOT_VOICES, readAtcKey } = require('./src/core/voice');
@@ -70,6 +72,12 @@ const aircraft = new Aircraft({ profile, fenix, sim, log,
   canWrite: () => !demo && status.aircraftProfile === 'fenix' && sim.connected && aircraftProfile(sim.title) === 'fenix'
 });
 const pmdg = new Pmdg777((en, fr) => copilot.say(en, fr));
+const pmdgSdk = new PmdgSdk({ sim, selected: pmdgSelected, log });
+const pmdgChecklists = new PmdgChecklists({
+  state: () => ({ panel: pmdgSdk.panel, speeds: pmdg.takeoffSpeeds, telemetry: sim.state }),
+  publish: checklist => send('checklist', checklist),
+  announce: (...args) => copilot.say(...args)
+});
 const atcLat = new AtcLat(log);
 let voice = null;
 let speechChain = Promise.resolve();
@@ -118,7 +126,18 @@ function fenixSelected() {
   return !!demo || (status.aircraftProfile === 'fenix' && sim.connected && aircraftProfile(sim.title) === 'fenix');
 }
 
+function pmdgSelected() {
+  return !demo && status.aircraftProfile === 'pmdg777' && sim.connected && aircraftProfile(sim.title) === 'pmdg777';
+}
+
+function sendChecklists() {
+  const list = pmdgSelected() ? PMDG_CHECKLISTS : CHECKLISTS;
+  send('checklists', list.map(({ id, name, items }) => ({ id, name, count: items.length })));
+}
+
 function resetAircraft() {
+  pmdgSdk.reset();
+  pmdgChecklists.stop();
   pmdg.reset();
   copilot.cancelFlight();
   copilot.mcduScreen = null;
@@ -157,11 +176,15 @@ function wireCopilot() {
     }
     if (selected !== status.aircraftProfile || s.title !== status.aircraft) {
       setStatus({ recognized: !!selected, aircraft: s.title, aircraftProfile: selected });
+      sendChecklists();
     }
     copilot.paused = selected !== 'fenix';
     if (selected === 'pmdg777') {
+      pmdgSdk.update();
+      const pmdgData = pmdgSdk.snapshot();
+      pmdg.setFmcSpeeds(pmdgData.panel);
       const phase = pmdg.update(s);
-      send('view', { view: {}, phase, state: s, pmdgSpeeds: pmdg.speeds });
+      send('view', { view: {}, phase, state: s, pmdgSpeeds: pmdg.speeds, pmdgData });
     } else if (selected === 'fenix') copilot.onState(s);
   });
   fenix.on('connection', (v) => {
@@ -192,6 +215,7 @@ function startDemo() {
   demo.on('finished', () => { copilot.info('Fin du vol de démonstration.'); setTimeout(stopDemo, 4000); });
   demo.start();
   setStatus({ demo: true });
+  sendChecklists();
   copilot.info('Vol de démonstration lancé (accéléré). Les gestes du copilote ne touchent pas ton simulateur.');
 }
 
@@ -283,7 +307,7 @@ function createWindow() {
     send('status', status);
     send('settings', copilotSafeSettings());
     send('speech:status', speechStatus());
-    send('checklists', CHECKLISTS.map((c) => ({ id: c.id, name: c.name, count: c.items.length })));
+    sendChecklists();
     send('atc', { mode: copilot.atc, detected: copilot.beyondDetected, atcLat: !!copilot.atcLat });
   });
   if (process.env.COPILOTE_SHOT) {
@@ -332,11 +356,12 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('cmd', (_e, c) => {
     if (fenixSelected()) return copilot.cmd(c);
-    copilot.info(status.aircraftProfile === 'pmdg777' ? 'Sur le PMDG 777, les commandes restent au pilote.' : 'Aucun Fenix reconnu pour cette commande.');
+    copilot.info(status.aircraftProfile === 'pmdg777' ? 'Utilise les commandes du panneau PMDG 777.' : 'Aucun Fenix reconnu pour cette commande.');
     return false;
   });
+  ipcMain.handle('pmdg:command', (_e, key, value) => pmdgSdk.command(key, value));
   ipcMain.handle('pmdg:speeds', (_e, v1, vr) => {
-    if (demo || !sim.connected || status.aircraftProfile !== 'pmdg777' || aircraftProfile(sim.title) !== 'pmdg777') {
+    if (!pmdgSelected()) {
       return { ok: false, error: 'Charge un PMDG 777 dans le simulateur.' };
     }
     return pmdg.setSpeeds(v1, vr);
@@ -359,9 +384,9 @@ app.whenReady().then(async () => {
     } catch (e) { /* pas de mise à jour possible */ }
   }
   ipcMain.handle('answer', (_e, yes) => fenixSelected() && copilot.answer(!!yes));
-  ipcMain.handle('checklist:start', (_e, id) => fenixSelected() && copilot.startChecklist(id));
-  ipcMain.handle('checklist:answer', () => fenixSelected() && copilot.checklistAnswer());
-  ipcMain.handle('checklist:stop', () => copilot.stopChecklist());
+  ipcMain.handle('checklist:start', (_e, id) => pmdgSelected() ? pmdgChecklists.start(id) : fenixSelected() && copilot.startChecklist(id));
+  ipcMain.handle('checklist:answer', () => pmdgSelected() ? pmdgChecklists.answer() : fenixSelected() && copilot.checklistAnswer());
+  ipcMain.handle('checklist:stop', () => pmdgSelected() ? pmdgChecklists.stop() : copilot.stopChecklist());
   ipcMain.handle('settings:update', (_e, s) => copilot.updateSettings(s));
   ipcMain.handle('flight:cancel', () => { resetAircraft(); return true; });
   ipcMain.handle('demo:start', () => startDemo());

@@ -29,7 +29,7 @@
 
 <nav class="tabs" role="tablist">
   <button type="button" role="tab" class="tab active" data-tab="vol">En vol</button>
-  <button type="button" role="tab" class="tab fenix-only" data-tab="checklists">Checklists</button>
+  <button type="button" role="tab" class="tab" data-tab="checklists">Checklists</button>
   <button type="button" role="tab" class="tab" data-tab="reglages">Réglages</button>
   <div class="sound-strip" role="group" aria-label="Volume Copilote">
     <button id="outputMute" type="button" aria-label="Mode muet" aria-pressed="false">
@@ -79,6 +79,19 @@
           <div class="feed" id="feed" aria-live="polite"></div>
         </div>
 
+        <div class="card mcducard hidden" id="pmdgFmcCard">
+          <div class="cardhead"><span class="label">FMC · CDU DROIT</span><span class="tag" id="pmdgCduState">En attente</span></div>
+          <div class="mcduwrap">
+            <pre class="mcdu" id="pmdgCdu">—</pre>
+            <div class="mcduinfo">
+              <div class="row"><span>V1 / VR / V2</span><strong id="pmdgFmcV">—</strong></div>
+              <div class="row"><span>VREF</span><strong id="pmdgVref">—</strong></div>
+              <div class="row"><span>Vers le début de descente</span><strong id="pmdgTod">—</strong></div>
+              <div class="row"><span>Vers la destination</span><strong id="pmdgDest">—</strong></div>
+            </div>
+          </div>
+        </div>
+
         <div class="card mcducard fenix-only">
           <div class="cardhead">
             <span class="label">LECTURE MCDU · CÔTÉ DROIT</span>
@@ -99,8 +112,14 @@
 
       <aside class="col side">
         <div class="card hidden" id="pmdgCard">
-          <div class="cardhead"><span class="label">PMDG 777</span><span class="tag ok">Annonces</span></div>
-          <p class="hint">Les annonces suivent la télémétrie de MSFS. Tu gardes la main sur le cockpit.</p>
+          <div class="cardhead"><span class="label">PMDG 777</span><span class="tag" id="pmdgSdkBadge">SDK en attente</span></div>
+          <details class="hint">
+            <summary>Activer la diffusion des données PMDG</summary>
+            <p>Ferme MSFS et ajoute ces réglages dans la section SDK du fichier <code>777_Options.ini</code> de la variante utilisée. Relance ensuite le simulateur et charge le 777.</p>
+            <pre>[SDK]
+EnableDataBroadcast=1
+EnableCDUBroadcast.1=1</pre>
+          </details>
           <form id="pmdgForm">
             <div class="grid2">
               <label class="field"><span>V1 (kt)</span><input id="pmdgV1" type="number" min="80" max="220" required></label>
@@ -109,6 +128,47 @@
             <button type="submit" class="btn primary">Armer V1 et Rotate</button>
             <p class="hint" id="pmdgSpeeds" role="status">Recopie les vitesses de ton FMC avant le roulage.</p>
           </form>
+        </div>
+        <div class="card hidden" id="pmdgCommands">
+          <div class="cardhead"><span class="label">COMMANDES DU 777</span></div>
+          <div class="cmdgroup">
+            <div class="cmdtitle">Train</div>
+            <div class="cmds two">
+              <button type="button" data-pmdg="gear" data-value="up">Rentrer</button>
+              <button type="button" data-pmdg="gear" data-value="down">Sortir</button>
+            </div>
+            <div class="cmdtitle">Feux</div>
+            <div class="cmds two">
+              <button type="button" data-pmdg="taxi" data-value="true">Taxi ON</button>
+              <button type="button" data-pmdg="taxi" data-value="false">Taxi OFF</button>
+              <button type="button" data-pmdg="turnoff" data-value="true">Turnoff ON</button>
+              <button type="button" data-pmdg="turnoff" data-value="false">Turnoff OFF</button>
+              <button type="button" data-pmdg="landing" data-value="true">Landing ON</button>
+              <button type="button" data-pmdg="landing" data-value="false">Landing OFF</button>
+            </div>
+            <form id="pmdgFlapsForm">
+              <label class="field"><span>Volets · affiché <b id="pmdgFlapsCurrent">—</b></span>
+                <select id="pmdgFlaps">
+                  <option value="0">UP</option><option>1</option><option>5</option><option>15</option>
+                  <option>20</option><option>25</option><option>30</option>
+                </select>
+              </label>
+              <button class="btn" type="submit" data-pmdg-submit>Régler les volets</button>
+            </form>
+            <form id="pmdgAltitudeForm">
+              <label class="field"><span>Altitude MCP (ft) · affichée <b id="pmdgAltitudeCurrent">—</b></span>
+                <input id="pmdgAltitude" type="number" min="0" max="45000" step="100" required>
+              </label>
+              <button class="btn" type="submit" data-pmdg-submit>Afficher l’altitude</button>
+            </form>
+            <form id="pmdgHeadingForm">
+              <label class="field"><span>Cap ou route MCP (°) · affiché <b id="pmdgHeadingCurrent">—</b></span>
+                <input id="pmdgHeading" type="number" min="0" max="359" required>
+              </label>
+              <button class="btn" type="submit" data-pmdg-submit>Afficher le cap ou la route</button>
+            </form>
+            <p class="hint" id="pmdgCommandStatus" role="status"></p>
+          </div>
         </div>
         <div class="card fenix-only">
           <div class="cardhead"><span class="label">ÉTAT DE L'AVION</span></div>

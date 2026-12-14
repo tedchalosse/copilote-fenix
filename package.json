@@ -1,14 +1,14 @@
 {
   "name": "copilote-fenix",
   "productName": "Copilote Fenix",
-  "version": "0.6.0-test.8",
+  "version": "0.6.0-test.9",
   "description": "Copilote virtuel pour le Fenix A320 et le PMDG 777 dans MSFS 2024 (version test)",
   "main": "main.js",
   "author": "Copilote Fenix",
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/mcdu.test.js test/commandes.test.js test/atc-lat.test.js test/voix.test.js test/demo-flight.test.js test/sim.test.js test/pmdg-777.test.js",
+    "test": "node --test test/mcdu.test.js test/commandes.test.js test/atc-lat.test.js test/voix.test.js test/demo-flight.test.js test/sim.test.js test/pmdg-777.test.js test/pmdg-777-sdk.test.js",
     "dist": "electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {

@@ -1,7 +1,7 @@
 name: Compiler le Copilote PMDG 777
 on:
   push:
-    branches: ['test-pmdg-777-0.6.0-test.8']
+    branches: ['test-pmdg-777-0.6.0-test.9']
 permissions:
   contents: read
 jobs:
@@ -15,7 +15,7 @@ jobs:
       - name: Vérifier la préversion
         shell: bash
         run: |
-          test "$(node -p "require('./package.json').version")" = "0.6.0-test.8"
+          test "$(node -p "require('./package.json').version")" = "0.6.0-test.9"
       - name: Installer les dépendances
         run: npm ci
       - name: Tests
@@ -27,6 +27,6 @@ jobs:
         run: npm run dist
       - uses: actions/upload-artifact@v4
         with:
-          name: Copilote-0.6.0-test.8-PMDG-777
-          path: dist/Copilote-Fenix-Setup-0.6.0-test.8.exe
+          name: Copilote-0.6.0-test.9-PMDG-777
+          path: dist/Copilote-Fenix-Setup-0.6.0-test.9.exe
           if-no-files-found: error
