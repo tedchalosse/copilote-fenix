@@ -144,7 +144,7 @@ class Copilot extends EventEmitter {
             auto: a.atcAltitude !== false, valid: () => this.atcLat && Number(this.atcLat.clearedFt) === ft,
             onYes: async () => {
               const ok = await this.ac.setFcuAltitude(ft);
-              this.say(`${lvl} set`, ok ? `${fr} affiché au FCU` : 'Je n\'ai pas pu afficher l\'altitude : vérifie le FCU');
+              this.say(ok ? `${lvl} set` : 'Unable to set altitude, check FCU', ok ? `${fr} affiché au FCU` : 'Je n\'ai pas pu afficher l\'altitude : vérifie le FCU');
             },
           });
         } else if (ft < (this.state.alt || 0) - 500 && this.phase === 'CRUISE' && this._tdAhead()) {
@@ -154,7 +154,7 @@ class Copilot extends EventEmitter {
             onYes: async () => {
               const ok = await this.ac.setFcuAltitude(ft);
               if (ok) this.flight.descentArmed = ft;
-              this.say(`${lvl} set, descent at top of descent`, ok ? `${fr} affiché : je lance la descente au point de descente` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
+              this.say(ok ? `${lvl} set, descent at top of descent` : 'Unable to set altitude, check FCU', ok ? `${fr} affiché : je lance la descente au point de descente` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
             },
           });
         } else {
@@ -163,8 +163,9 @@ class Copilot extends EventEmitter {
             auto: a.atcAltitude !== false, valid: () => this.atcLat && Number(this.atcLat.clearedFt) === ft,
             onYes: async () => {
               const ok = await this.ac.setFcuAltitude(ft);
-              if (ok) await this.ac.pullAltitude();
-              this.say(`${lvl} set`, ok ? `${fr} affiché, ${up ? 'montée' : 'descente'} engagée` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
+              const engaged = ok && await this.ac.pullAltitude();
+              if (ok && !engaged) return this.warn('Check the FCU vertical mode', 'Altitude affichée, vérifie le mode vertical du FCU');
+              this.say(ok ? `${lvl} set` : 'Unable to set altitude, check FCU', ok ? `${fr} affiché, ${up ? 'montée' : 'descente'} engagée` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
             },
           });
         }
@@ -778,8 +779,9 @@ class Copilot extends EventEmitter {
         this.say(`Step climb in ${nm}, ${flText(fl)}`, `Palier vers le FL${Math.round(fl / 100)} dans ${nm.replace('miles', 'NM')}`);
         const doClimb = async () => {
           const ok = await this.ac.setFcuAltitude(fl);
-          if (ok) await this.ac.pullAltitude();
-          this.say(`${flText(fl)} set, climbing`, ok ? `FL${Math.round(fl / 100)} affiché, montée engagée` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
+          const engaged = ok && await this.ac.pullAltitude();
+          if (ok && !engaged) return this.warn('Check the FCU vertical mode', 'Altitude affichée, vérifie le mode vertical du FCU');
+          this.say(ok ? `${flText(fl)} set, climbing` : 'Unable to set altitude, check FCU', ok ? `FL${Math.round(fl / 100)} affiché, montée engagée` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
         };
         if (atc === 'atclat') {
           // La liaison ATC applique le niveau après réception de la clairance.

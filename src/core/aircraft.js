@@ -156,25 +156,47 @@ class Aircraft {
   }
 
   async setFcuAltitude(feet) {
-    const c = this.ctl('fcuAltitude');
-    const cur = await this.read(c.display);
-    if (!Number.isFinite(cur)) {
-      this.log('FCU : altitude affichée illisible');
-      return false;
+    if (!Number.isInteger(feet) || feet < 100 || feet > 49000 || feet % 100 !== 0 || this._fcuBusy) return false;
+    this._fcuBusy = true;
+    try {
+      const c = this.ctl('fcuAltitude');
+      const readShown = () => this.read(c.display);
+      let shown = await readShown();
+      let previousScale;
+      let first = true;
+      // Bursts are bounded and the display must match before the next write.
+      for (let attempt = 0; attempt < 30; attempt++) {
+        if (shown === feet) return true;
+        if (!Number.isInteger(shown) || shown < 100 || shown > 49000) return false;
+        const remaining = feet - shown;
+        const step = Math.abs(remaining) >= 1000 ? 1000 : 100;
+        const scale = step === 1000 ? c.scale1000 : c.scale100;
+        if (scale !== previousScale) {
+          if (!(await this.write(c.scale, scale))) return false;
+          if (!this.demo) await wait(350);
+          if ((await this.read(c.scale)) !== scale || (await readShown()) !== shown) return false;
+          previousScale = scale;
+          first = true;
+        }
+        const clicks = Math.sign(remaining) * Math.min(first ? 1 : 4, Math.floor(Math.abs(remaining) / step));
+        first = false;
+        const base = await this.read(c.encoder);
+        if (!clicks || !Number.isFinite(base) || !(await this.writeCounter(c.encoder, base + clicks))) return false;
+        let next;
+        for (let poll = 0; poll < 6; poll++) {
+          if (!this.demo) await wait(250);
+          next = await readShown();
+          if (next !== shown) break;
+        }
+        const expected = shown + clicks * step;
+        this.log(`FCU (${step} ft) : affiché ${next}, attendu ${expected}, cible ${feet}`);
+        if (next !== expected) return false;
+        shown = next;
+      }
+      return shown === feet;
+    } finally {
+      this._fcuBusy = false;
     }
-    // gros écart : crans de 1000 ft, puis on finit en crans de 100 ft
-    let ok = true;
-    if (Math.abs(feet - cur) >= 1000) {
-      await this.write(c.scale, c.scale1000);
-      await wait(150);
-      const coarse = Math.round((feet - cur) / 1000) * 1000 + cur;
-      await this._turnUntil({ counters: [c.encoder], display: c.display, target: coarse, step: 1000, tolerance: 500, label: 'FCU (1000 ft)' });
-    }
-    await this.write(c.scale, c.scale100);
-    await wait(150);
-    ok = await this._turnUntil({ counters: [c.encoder], display: c.display, target: feet, step: 100, tolerance: 50, label: 'FCU (100 ft)' });
-    this.log(`Geste : FCU altitude ${feet} ${ok ? 'OK' : 'ÉCHEC'}`);
-    return ok;
   }
 
   // Bouton d'altitude du FCU poussé : descente (ou montée) gérée par l'avion.

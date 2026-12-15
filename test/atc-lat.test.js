@@ -74,3 +74,47 @@ test('palier MCDU demandé une fois et FCU immobile avant la clairance', async (
   await questions[1].onYes();
   assert.deepStrictEqual(writes, [37000]);
 });
+
+test('FCU Fenix : passe de 35000 à 7000 par crans vérifiés', async () => {
+  const ac = new Aircraft({profile});
+  const demo = new DemoFlight();
+  demo.lv.N_FCU_ALTITUDE = 35000;
+  ac.demo = demo;
+  assert.equal(await ac.setFcuAltitude(7000), true);
+  assert.equal(demo.lv.N_FCU_ALTITUDE, 7000);
+  assert.equal(await ac.setFcuAltitude(7600), true);
+  assert.equal(demo.lv.N_FCU_ALTITUDE, 7600);
+});
+
+test('FCU Fenix : un saut incohérent à 100 ft annule le geste sans osciller', async () => {
+  const ac = new Aircraft({profile});
+  const demo = new DemoFlight();
+  demo.lv.N_FCU_ALTITUDE = 35000;
+  ac.demo = demo;
+  const write = demo.write.bind(demo);
+  const clicks = [];
+  demo.write = (name, value) => {
+    if (name === 'E_FCU_ALTITUDE') {
+      clicks.push(value - demo.lv[name]);
+      demo.lv[name] = value;
+      demo.lv.N_FCU_ALTITUDE = 100;
+    } else write(name, value);
+  };
+  assert.equal(await ac.setFcuAltitude(7000), false);
+  assert.deepEqual(clicks, [-1]);
+});
+
+test('clairance Fenix : échec du réglage interdit une confirmation vocale ou un engagement', async () => {
+  const called = [];
+  let answer;
+  const st = { clearedFt: 7000 };
+  const ctx = { _mcduPublic: () => ({}), mcduInfo:{},
+    settings: {auto:{}}, view:{fcuAlt:35000}, state:{onGround:false,alt:35000}, atcLat:st,
+    ac: { setFcuAltitude: async () => false, pullAltitude: async () => { called.push('pull'); return true; } },
+    ask: (_id, _en, _fr, { onYes }) => { answer = onYes; },
+    say: en => called.push(en),
+  };
+  Copilot.prototype._atcLatLogic.call(ctx, null, st);
+  await answer();
+  assert.deepEqual(called, ['Unable to set altitude, check FCU']);
+});
