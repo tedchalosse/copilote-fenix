@@ -118,3 +118,49 @@ test('clairance Fenix : échec du réglage interdit une confirmation vocale ou u
   await answer();
   assert.deepEqual(called, ['Unable to set altitude, check FCU']);
 });
+
+test('FCU : en partant de 100 ft accepte le premier millier puis affiche 7000', async () => {
+  const ac = new Aircraft({profile});
+  const demo = new DemoFlight();
+  demo.lv.N_FCU_ALTITUDE = 100;
+  ac.demo = demo;
+  const write = demo.write.bind(demo);
+  const seen = [];
+  demo.write = (name, value) => {
+    if (name === 'E_FCU_ALTITUDE' && demo.lv.N_FCU_ALTITUDE === 100) {
+      assert.equal(value - demo.lv[name], 1);
+      demo.lv[name] = value;
+      demo.lv.N_FCU_ALTITUDE = 1000;
+    } else write(name, value);
+    if (name === 'E_FCU_ALTITUDE') seen.push(demo.lv.N_FCU_ALTITUDE);
+  };
+  assert.equal(await ac.setFcuAltitude(7000), true);
+  assert.deepEqual(seen, [1000, 5000, 7000]);
+});
+
+test('QNH ATC : aucune écriture à 0 hPa puis réglage à 1019 quand le Fenix est prêt', async () => {
+  const ac = new Aircraft({profile});
+  const demo = new DemoFlight();
+  demo.lv.N_FCU_EFIS2_BARO_HPA = 0;
+  demo.lv.I_FCU_EFIS2_QNH = 0;
+  ac.demo = demo;
+  const writes = [], announcements = [];
+  const write = demo.write.bind(demo);
+  demo.write = (name, value) => { writes.push([name, value]); write(name, value); };
+  const ctx = { flight: {}, state: { onGround: true }, phase: 'PARKED', settings: { auto: {baro:true} }, ac,
+    baroSide: () => 'fo', log: () => {}, say: (_en, fr) => announcements.push(fr), crossCheckBaro: () => {} };
+  const start = () => Copilot.prototype.departureBaro.call(ctx, 1019);
+  await start();
+  assert.deepEqual(writes, []);
+  assert.deepEqual(announcements, []);
+  assert.equal(ctx.flight.depBaroPending, 1019);
+  demo.lv.N_FCU_EFIS2_BARO_HPA = 1013;
+  await start();
+  assert.equal(ctx.flight.depBaroPending, undefined);
+  assert.equal(demo.lv.N_FCU_EFIS2_BARO_HPA, 1019);
+  assert.equal(demo.lv.I_FCU_EFIS2_QNH, 1);
+  assert.deepEqual(writes.filter(([name]) => name.startsWith('E_FCU')), [['E_FCU_EFIS2_BARO', 6]]);
+  assert.equal(announcements.length, 1);
+  await start();
+  assert.equal(announcements.length, 1);
+});

@@ -113,7 +113,7 @@ class Copilot extends EventEmitter {
       }
     }
     // QNH du départ donné par l'ATC (clearance) : le copilote règle son altimètre
-    if (st && this.atc === 'atclat' && this.phase && /PARKED|TAXI_OUT/.test(this.phase) && Number(st.depQnh) > 900 && st.squawk) this.departureBaro(Number(st.depQnh));
+    if (st && this.atc === 'atclat' && Number(st.depQnh) > 900 && st.squawk) this.departureBaro(Number(st.depQnh));
     // rien tant que le simulateur n'est pas chargé et l'avion stable (sinon il agit dans le vide)
     if (st && this.atc === 'atclat' && !this.paused && this.phase) this._atcLatLogic(prev, st);
   }
@@ -384,6 +384,8 @@ class Copilot extends EventEmitter {
     // temps réellement passé en vol (sert à reconnaître un vrai atterrissage)
     if (!s.onGround && s.agl > 100 && s.ias > 80) this.flight.airMs = (this.flight.airMs || 0) + (this.prev && this.prev.t && s.t ? Math.min(2000, s.t - this.prev.t) : 250) * this.timeScale;
     this._updatePhase(s);
+    if (!s.onGround || !['PARKED', 'TAXI_OUT'].includes(this.phase)) delete this.flight.depBaroPending;
+    if (this.flight.depBaroPending) this.departureBaro(this.flight.depBaroPending);
     if (!this.paused) this._phaseLogic(s);
     if (!this.paused) this._gsxLogic(prevGsx, this.gsx, s);
     if (this.settings.auto.lights && this.atc === 'atclat' && this.atcLat?.phase === 'taxi' &&
@@ -492,7 +494,7 @@ class Copilot extends EventEmitter {
     const a = this.settings.auto;
     if (p === 'TAXI_OUT' && old === 'PARKED') {
       // on garde ce qui concerne le départ (repoussage GSX, QNH du départ, after start flow)
-      const keep = ['taxiLights', 'taxiFlowDone', 'pushSeen', 'pushEnded', 'depBaro', 'beforePushDone', 'apuDepDone'];
+      const keep = ['taxiLights', 'taxiFlowDone', 'pushSeen', 'pushEnded', 'depBaro', 'depBaroPending', 'beforePushDone', 'apuDepDone'];
       const taxiFlowDone = !!this.flight.taxiFlowDone;
       this.flight = Object.fromEntries(keep.filter((k) => k in this.flight).map((k) => [k, this.flight[k]]));
       this.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
@@ -602,9 +604,9 @@ class Copilot extends EventEmitter {
           const q = Math.round(atcQnh && atcQnh > 900 && atcQnh < 1100 ? atcQnh : s.slp);
           const side = this.baroSide();
           const ok = await this.ac.setQnh(q, side);
-          if (side === 'both') return this.say(`Transition level, QNH ${spellDigits(q)} set`, ok ? `Niveau de transition : QNH ${q} affiché` : `QNH ${q} : vérifie l'affichage`);
+          if (side === 'both') return this.say(ok ? `Transition level, QNH ${spellDigits(q)} set` : 'Check altimeter setting', ok ? `Niveau de transition : QNH ${q} affiché` : `QNH ${q} : vérifie l'affichage`);
           this.say(`Transition level, QNH ${spellDigits(q)}`, ok ? `Niveau de transition : QNH ${q} affiché de mon côté, à toi.` : `QNH ${q} : je n'ai pas pu régler mon altimètre, vérifie-le.`);
-          this.crossCheckBaro('qnh', q);
+          if (ok) this.crossCheckBaro('qnh', q);
         });
       }
       if (this.crossed('alt', 10000, -1)) {
@@ -1162,7 +1164,7 @@ class Copilot extends EventEmitter {
       const aq = this.atcLat && Number(this.state && this.state.agl < 3000 && this.phase && /DESCENT|APPROACH|LANDING|TAXI_IN/.test(this.phase) ? this.atcLat.arrQnh : this.atcLat.depQnh);
       const q = Math.round(aq && aq > 900 && aq < 1100 ? aq : this.state ? this.state.slp : 1013);
       const ok = await this.ac.setQnh(q, this.baroSide());
-      return this.say(`QNH ${spellDigits(q)} set`, ok ? `QNH ${q} affiché` : `QNH ${q} : vérifie l'affichage`);
+      return this.say(ok ? `QNH ${spellDigits(q)} set` : 'Check altimeter setting', ok ? `QNH ${q} affiché` : `QNH ${q} : vérifie l'affichage`);
     }
     if (c === 'apu start') { await this.ac.set('apuMaster', 'on'); await wait(3000); await this.ac.pulse('apuStart'); return this.say('APU starting', 'APU en démarrage'); }
     if (c === 'apu off') { await this.ac.set('apuBleed', 'off'); await wait(1500); await this.ac.set('apuMaster', 'off'); return this.say('APU off', 'APU coupé'); }
@@ -1202,14 +1204,22 @@ class Copilot extends EventEmitter {
 
   // QNH du départ : réglé de son côté dès qu'il est connu (clearance de l'ATC, sinon avant le repoussage)
   async departureBaro(q) {
-    if (this.flight.depBaro || !this.settings.auto.baro) return;
-    this.flight.depBaro = true;
+    if (this.flight.depBaro || !this.settings.auto.baro || this.paused ||
+        !this.state?.onGround || !['PARKED', 'TAXI_OUT'].includes(this.phase)) return;
     q = Math.round(q);
+    if (!Number.isFinite(q) || q < 800 || q > 1100) return;
     const side = this.baroSide();
+    if (!this.ac.qnhReady(side)) {
+      if (!this.flight.depBaroPending) this.log(`QNH départ ${q} : en attente d'un affichage Fenix valide`);
+      this.flight.depBaroPending = q;
+      return;
+    }
+    delete this.flight.depBaroPending;
+    this.flight.depBaro = true;
     const ok = await this.ac.setQnh(q, side);
-    if (side === 'both') return this.say(`QNH ${spellDigits(q)} set`, ok ? `QNH du départ ${q} affiché` : `QNH ${q} : vérifie l'affichage`);
+    if (side === 'both') return this.say(ok ? `QNH ${spellDigits(q)} set` : 'Check altimeter setting', ok ? `QNH du départ ${q} affiché` : `QNH ${q} : vérifie l'affichage`);
     this.say(`QNH ${spellDigits(q)}`, ok ? `QNH du départ ${q} affiché de mon côté, à toi.` : `QNH ${q} : je n'ai pas pu régler mon altimètre.`);
-    this.crossCheckBaro('qnh', q);
+    if (ok) this.crossCheckBaro('qnh', q);
   }
 
   startChecklist(id) {

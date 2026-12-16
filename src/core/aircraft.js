@@ -123,36 +123,45 @@ class Aircraft {
     return { std: light === null ? null : light < 0.5, hpa: hpa === null ? null : Math.round(hpa) };
   }
 
-  // Tourne un bouton jusqu'à ce que l'affichage montre la valeur voulue (quelques essais au plus).
-  async _turnUntil({ counters, display, target, step, tolerance, label }) {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      await wait(attempt ? 500 : 0);
-      const cur = await this.read(display);
-      if (!Number.isFinite(cur)) {
-        this.log(`${label} : affichage ${display} illisible`);
-        return false;
-      }
-      const clicks = Math.round((target - cur) / step);
-      this.log(`${label} : affiché ${cur}, voulu ${target}, ${clicks} cran(s)`);
-      if (Math.abs(target - cur) <= tolerance || clicks === 0) return Math.abs(target - cur) <= tolerance;
-      for (const lv of counters) if (!(await this.stepCounter(lv, clicks))) return false;
-    }
-    const after = await this.read(display);
-    this.log(`${label} : après réglage, affiché ${after}`);
-    return Number.isFinite(after) && Math.abs(after - target) <= tolerance;
+  // À froid, zéro n'est pas une pression : il indique un affichage indisponible.
+  static validHpa(hpa) { return Number.isFinite(hpa) && hpa >= 800 && hpa <= 1100; }
+
+  qnhReady(side) {
+    return (side === 'both' ? ['cpt', 'fo'] : [side]).every((seat) => {
+      const shown = this.baroOf(seat);
+      return shown.std !== null && Aircraft.validHpa(shown.hpa);
+    });
   }
 
   async setQnh(hpa, side = 'both') {
     const target = Math.round(hpa);
-    const enc = this.ctl('baroEncoder');
-    const f = Aircraft.sideFilter(side);
-    for (const m of enc.mode.filter(f)) await this.write(m, enc.hpa);
-    await this.setBaroStd(false, side);
-    await wait(600);
-    const display = side === 'fo' && enc.display2 ? enc.display2 : enc.display;
-    const ok = await this._turnUntil({ counters: enc.counters.filter(f), display, target, step: 1, tolerance: 0.5, label: side === 'fo' ? 'QNH copilote' : 'QNH' });
-    this.log(`Geste : QNH ${target}${side === 'fo' ? ' (côté copilote)' : ''} ${ok ? 'OK' : 'ÉCHEC'}`);
-    return ok;
+    if (!Aircraft.validHpa(target) || !this.qnhReady(side) || this._baroBusy) return false;
+    this._baroBusy = true;
+    try {
+      const enc = this.ctl('baroEncoder');
+      for (const seat of side === 'both' ? ['cpt', 'fo'] : [side]) {
+        const f = Aircraft.sideFilter(seat);
+        const mode = enc.mode.find(f);
+        const counter = enc.counters.find(f);
+        if (!mode || !counter || !(await this.write(mode, enc.hpa))) return false;
+        if (this.baroOf(seat).std && !(await this.setBaroStd(false, seat))) return false;
+        if (!this.demo) await wait(600);
+        for (let attempt = 0; attempt < 16; attempt++) {
+          const shown = this.baroOf(seat);
+          if (shown.std !== false || !Aircraft.validHpa(shown.hpa)) return false;
+          if (shown.hpa === target) break;
+          const clicks = Math.sign(target - shown.hpa) * Math.min(20, Math.abs(target - shown.hpa));
+          this.log(`QNH ${seat} : affiché ${shown.hpa}, voulu ${target}, ${clicks} cran(s)`);
+          if (!(await this.stepCounter(counter, clicks))) return false;
+          if (!this.demo) await wait(600);
+          if (this.baroOf(seat).hpa !== shown.hpa + clicks) return false;
+        }
+        const shown = this.baroOf(seat);
+        if (shown.std !== false || shown.hpa !== target) return false;
+      }
+      this.log(`Geste : QNH ${target} (${side}) OK`);
+      return true;
+    } finally { this._baroBusy = false; }
   }
 
   async setFcuAltitude(feet) {
@@ -178,7 +187,8 @@ class Aircraft {
           previousScale = scale;
           first = true;
         }
-        const clicks = Math.sign(remaining) * Math.min(first ? 1 : 4, Math.floor(Math.abs(remaining) / step));
+        const unaligned = step === 1000 && shown % 1000 !== 0;
+        const clicks = Math.sign(remaining) * Math.min(first || unaligned ? 1 : 4, Math.floor(Math.abs(remaining) / step));
         first = false;
         const base = await this.read(c.encoder);
         if (!clicks || !Number.isFinite(base) || !(await this.writeCounter(c.encoder, base + clicks))) return false;
@@ -189,8 +199,11 @@ class Aircraft {
           if (next !== shown) break;
         }
         const expected = shown + clicks * step;
-        this.log(`FCU (${step} ft) : affiché ${next}, attendu ${expected}, cible ${feet}`);
-        if (next !== expected) return false;
+        // En mode 1000, le Fenix peut d'abord rejoindre le millier suivant
+        // au lieu d'ajouter exactement 1000 ft (par ex. 100 → 1000).
+        const boundary = unaligned ? (clicks > 0 ? Math.ceil(shown / step) : Math.floor(shown / step)) * step : expected;
+        this.log(`FCU (${step} ft) : départ ${shown}, affiché ${next}, attendu ${expected}${boundary !== expected ? ' ou ' + boundary : ''}, cible ${feet}`);
+        if (next !== expected && (boundary < 100 || next !== boundary)) return false;
         shown = next;
       }
       return shown === feet;

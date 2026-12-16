@@ -1,12 +1,12 @@
 name: Publier une version
 on:
   push:
-    branches: ['test-fenix-fcu-0.6.0-test.10']
+    branches: ['test-fenix-fcu-qnh-0.6.0-test.11']
 permissions:
   contents: write
 jobs:
   release:
-    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/test-fenix-fcu-0.6.0-test.10'
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/test-fenix-fcu-qnh-0.6.0-test.11'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,7 +16,7 @@ jobs:
       - name: Vérifier la préversion
         shell: bash
         run: |
-          test "$(node -p "require('./package.json').version")" = "0.6.0-test.10"
+          test "$(node -p "require('./package.json').version")" = "0.6.0-test.11"
       - name: Installer les dépendances
         run: npm ci
       - name: Tests
@@ -32,15 +32,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           V=$(node -p "require('./package.json').version")
-          test "$V" = "0.6.0-test.10"
+          test "$V" = "0.6.0-test.11"
           node build-res/release-notes.js > notes.md
           if gh release view "v$V" >/dev/null 2>&1; then echo "La release v$V existe déjà."; exit 0; fi
           [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
           [ -f dist/latest.yml ] || cp dist/test.yml dist/latest.yml
           grep -Fx "version: $V" dist/test.yml
-          grep -F "path: Copilote-Fenix-Setup-0.6.0-test.10.exe" dist/test.yml
+          grep -F "path: Copilote-Fenix-Setup-0.6.0-test.11.exe" dist/test.yml
           grep -Fx "version: $V" dist/latest.yml
-          grep -F "path: Copilote-Fenix-Setup-0.6.0-test.10.exe" dist/latest.yml
+          grep -F "path: Copilote-Fenix-Setup-0.6.0-test.11.exe" dist/latest.yml
           gh release create "v$V" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "Copilote Fenix $V (test)" --notes-file notes.md \
-            "dist/Copilote-Fenix-Setup-0.6.0-test.10.exe" "dist/Copilote-Fenix-Setup-0.6.0-test.10.exe.blockmap" dist/latest.yml dist/test.yml
+            "dist/Copilote-Fenix-Setup-0.6.0-test.11.exe" "dist/Copilote-Fenix-Setup-0.6.0-test.11.exe.blockmap" dist/latest.yml dist/test.yml
           gh release edit "v$V" --draft=false --prerelease --latest=false
