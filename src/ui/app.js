@@ -218,7 +218,7 @@ function fillSettings(s) {
   $('sTestChannel').checked = !!s.testChannel;
   $('sApu').checked = !!s.apuAfterLanding;
   $('sTA').value = s.transAlt; $('sTL').value = s.transLevel;
-  $('sToFlaps').value = s.takeoffFlaps; $('sLdgFlaps').value = s.landingFlaps; $('sAb').value = s.autobrakeLanding;
+  $('sLdgFlaps').value = s.landingFlaps; $('sAb').value = s.autobrakeLanding;
   $('sApprNm').value = s.approachPhaseNm; $('sF').value = s.fSpeed; $('sS').value = s.sSpeed;
   $('sSounds').checked = !!s.sounds;
   const sp = s.speech || {};
@@ -248,7 +248,7 @@ $('sTestChannel').addEventListener('change', (e) => upd({ testChannel: e.target.
 $('sApu').addEventListener('change', (e) => upd({ apuAfterLanding: e.target.checked }));
 [['sTA', 'transAlt'], ['sTL', 'transLevel'], ['sApprNm', 'approachPhaseNm'], ['sF', 'fSpeed'], ['sS', 'sSpeed']].forEach(([id, key]) =>
   $(id).addEventListener('change', (e) => { const n = Number(e.target.value); if (Number.isFinite(n) && n > 0) upd({ [key]: n }); }));
-[['sToFlaps', 'takeoffFlaps'], ['sLdgFlaps', 'landingFlaps'], ['sAb', 'autobrakeLanding']].forEach(([id, key]) =>
+[['sLdgFlaps', 'landingFlaps'], ['sAb', 'autobrakeLanding']].forEach(([id, key]) =>
   $(id).addEventListener('change', (e) => upd({ [key]: e.target.value })));
 $('sSounds').addEventListener('change', (e) => upd({ sounds: e.target.checked }));
 $('sSpeech').addEventListener('change', (e) => upd({ speech: { enabled: e.target.checked } }));

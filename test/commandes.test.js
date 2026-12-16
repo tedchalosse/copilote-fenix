@@ -424,3 +424,28 @@ test('rappel à 1500 ft uniquement si la configuration est incomplète', () => {
     if (!ready) assert.match(warnings[0].fr, /train.*volets sur 2, FULL attendu/);
   }
 });
+
+test('GSX : délai After Start sans PERF, aucun mouvement des volets', async () => {
+  const { demo, co, writes } = setup(false);
+  const logs = [];
+  co.log = (line) => logs.push(line);
+  co.settings.takeoffFlaps = '3'; // Une ancienne préférence enregistrée ne vaut pas une PERF de ce vol.
+  co.flight.pushSeen = true;
+  co._gsxLogic({active:true, departure:5, pushStatus:9}, {active:true, departure:1, pushStatus:10}, co.state);
+  assert.strictEqual(co.pending.id, 'taxi-flow');
+  assert.strictEqual(co.pending.auto, true);
+  co._resolve(true, true); // Même chemin que l’expiration du délai, sans attente réelle.
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.ok(logs.some((line) => line.includes('Pas de réponse') && line.includes('After start flow')));
+  assert.ok(logs.some((line) => line.includes('volets inchangés')));
+  assert.strictEqual(demo.lv.S_FC_FLAPS, 0);
+  assert.ok(!writes.some(([name]) => name === 'S_FC_FLAPS'));
+  assert.ok(writes.some(([name, value]) => name === 'A_FC_SPEEDBRAKE' && value === 0));
+  assert.ok(writes.some(([name, value]) => name === profile.controls.autobrakeMax.lvar && value === 1));
+  await co.cmd('flaps 2'); // Consigne explicite du pilote après sa PERF.
+  assert.strictEqual(demo.lv.S_FC_FLAPS, 2);
+  writes.length = 0;
+  await co.cmd('after start flow');
+  assert.strictEqual(demo.lv.S_FC_FLAPS, 2, 'le flow respecte également une position déjà sélectionnée');
+  assert.ok(!writes.some(([name]) => name === 'S_FC_FLAPS'));
+});

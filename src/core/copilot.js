@@ -22,7 +22,6 @@ const DEFAULT_SETTINGS = {
   },
   transAlt: 5000,
   transLevel: 6000,
-  takeoffFlaps: '1',
   landingFlaps: 'FULL',
   autobrakeLanding: 'LO',
   apuAfterLanding: true,
@@ -524,7 +523,7 @@ class Copilot extends EventEmitter {
       const taxiFlowDone = !!this.flight.taxiFlowDone;
       this.flight = Object.fromEntries(keep.filter((k) => k in this.flight).map((k) => [k, this.flight[k]]));
       this.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
-      if (a.flows && !taxiFlowDone) this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (volets, spoilers, autobrake MAX) ?', { onYes: () => this.flowTaxi() });
+      if (a.flows && !taxiFlowDone) this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (spoilers, autobrake MAX) ?', { onYes: () => this.flowTaxi() });
     }
     if (p === 'TAKEOFF') {
       // Réarmer aussi après un décollage interrompu sans retour au parking.
@@ -1061,7 +1060,7 @@ class Copilot extends EventEmitter {
       this.log(`GSX : fin du repoussage détectée (départ ${prev.departure} → ${g.departure}, tracteur ${prev.pushStatus} → ${g.pushStatus})`);
       this.say('Pushback complete', 'GSX : repoussage terminé');
       if ((this.phase === 'PARKED' || this.phase === 'TAXI_OUT') && a.flows && !this.flight.taxiFlowDone) {
-        this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (volets, spoilers, autobrake MAX) ?', {
+        this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (spoilers, autobrake MAX) ?', {
           valid: () => this.phase === 'PARKED' || this.phase === 'TAXI_OUT',
           onYes: () => { this.flight.taxiFlowDone = true; return this.flowTaxi(); },
         });
@@ -1135,9 +1134,8 @@ class Copilot extends EventEmitter {
   }
 
   async flowTaxi() {
-    const s = this.settings;
     if (!this.view.seatbelts) await this.ac.set('seatbelts', 'on');
-    await this.ac.set('flaps', s.takeoffFlaps);
+    this.log('Après démarrage : volets inchangés, configuration PERF de ce vol à sélectionner par le pilote.');
     await this.ac.set('spoilers', 'armed');
     await this.ac.pulse('autobrakeMax');
     if (this.state && this.state.enginesRunning === 2 && this.view.apuMaster) {
@@ -1145,7 +1143,7 @@ class Copilot extends EventEmitter {
       await wait(1500);
       await this.ac.set('apuMaster', 'off');
     }
-    this.say(`Flaps ${FLAP_WORDS[s.takeoffFlaps]}, ground spoilers armed, autobrake max`, `Volets ${s.takeoffFlaps}, spoilers armés, autobrake MAX. Checklist « Before takeoff » quand tu veux.`);
+    this.say('Ground spoilers armed, autobrake max. Set takeoff flaps after performance.', 'Spoilers armés, autobrake MAX. Volets inchangés : après ta PERF, sélectionne-les ou donne-moi la position voulue.');
   }
 
   async flowLineUp(fromTakeoff = false) {
