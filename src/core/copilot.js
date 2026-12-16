@@ -40,6 +40,7 @@ const FLAP_NAMES = ['0', '1', '2', '3', 'FULL'];
 const FLAP_WORDS = { '0': 'zero', '1': 'one', '2': 'two', '3': 'three', FULL: 'full' };
 const DIGITS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 const spellDigits = (n) => String(n).split('').map((d) => DIGITS[Number(d)] || d).join(' ');
+const clearancePlanKey = (st) => JSON.stringify(st?.plan || null);
 const flText = (ft) => `flight level ${spellDigits(Math.round(ft / 100))}`;
 
 function mergeSettings(base, over) {
@@ -104,7 +105,17 @@ class Copilot extends EventEmitter {
     const was = !!this.atcLat;
     const prev = this.atcLat;
     this.atcLat = st || null;
-    if (st && prev && JSON.stringify(st.plan || null) !== JSON.stringify(prev.plan || null)) this.atcHandledStep = undefined;
+    const planChanged = !!st && !!prev && clearancePlanKey(st) !== clearancePlanKey(prev);
+    if (planChanged) {
+      this.atcHandledStep = undefined;
+      this.atcHandledFt = undefined;
+      this.mcduInfo.td = null;
+    }
+    const armed = this.flight.descentArmed;
+    if (armed && (!st || planChanged || Number(st.clearedFt) !== armed.ft)) {
+      delete this.flight.descentArmed;
+      this.log('Descente gérée désarmée : la clairance ou le vol a changé.');
+    }
     if (atcLink) this.atcLink = atcLink;
     if (was !== !!st) {
       this.emit('atc', { mode: this.atc, detected: this.beyondDetected, atcLat: !!st });
@@ -136,7 +147,8 @@ class Copilot extends EventEmitter {
     const already = Number.isFinite(this.view.fcuAlt) && Math.abs(this.view.fcuAlt - ft) < 50;
     if (Number.isFinite(ft) && ft > 0 && ft !== this.atcHandledFt && this.state) {
       this.atcHandledFt = ft;
-      if (!already) {
+      const down = this.state.onGround === false && Number.isFinite(this.state.alt) && ft < this.state.alt;
+      if (!already || down) {
         const lvl = ft >= 10000 && ft % 1000 === 0 && ft >= (this.settings.transAlt || 5000) + 1000 ? flText(ft) : `${spellDigits(ft)} feet`;
         const fr = ft >= 10000 ? `FL${Math.round(ft / 100)}` : `${ft} ft`;
         if (this.state.onGround) {
@@ -147,14 +159,26 @@ class Copilot extends EventEmitter {
               this.say(ok ? `${lvl} set` : 'Unable to set altitude, check FCU', ok ? `${fr} affiché au FCU` : 'Je n\'ai pas pu afficher l\'altitude : vérifie le FCU');
             },
           });
-        } else if (ft < (this.state.alt || 0) - 500 && this.phase === 'CRUISE' && this._tdAhead()) {
-          // descente autorisée avant le point de descente : niveau affiché, descente au T/D (comme un vrai équipage)
-          this.ask('atc-alt-' + ft, `Descend ${lvl}, set?`, `Le contrôle nous autorise ${fr}. Je l'affiche et je lance la descente au point de descente ?`, {
-            auto: a.atcAltitude !== false, valid: () => this.atcLat && Number(this.atcLat.clearedFt) === ft,
+        } else if (down) {
+          const flight = this.flight;
+          const plan = clearancePlanKey(st);
+          const valid = () => this.flight === flight && this._managedClearanceValid(ft, plan);
+          this.ask('atc-alt-' + ft, `Descend ${lvl}, set?`,
+            `Le contrôle nous autorise ${fr}. J’affiche l’altitude et j’utilise la descente gérée ?`, {
+            auto: a.atcAltitude !== false, valid,
             onYes: async () => {
+              if (!valid()) return;
               const ok = await this.ac.setFcuAltitude(ft);
-              if (ok) this.flight.descentArmed = ft;
-              this.say(ok ? `${lvl} set, descent at top of descent` : 'Unable to set altitude, check FCU', ok ? `${fr} affiché : je lance la descente au point de descente` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
+              if (!valid()) return;
+              if (!ok) return this.say('Unable to set altitude, check FCU', 'Je n’ai pas pu afficher le niveau : vérifie le FCU.');
+              if (this.phase === 'APPROACH') {
+                return this.say(`${lvl} set`, `${fr} affiché au FCU, sans changer le mode d’approche.`);
+              }
+              const record = this.flight.descentArmed = { ft, plan };
+              const acted = await this._engageManagedDescent(record);
+              if (!acted && this.flight.descentArmed === record) {
+                this.say(`${lvl} set`, `${fr} affiché. J’attends le point de descente du MCDU pour pousser le bouton ALT.`);
+              }
             },
           });
         } else {
@@ -384,6 +408,8 @@ class Copilot extends EventEmitter {
     // temps réellement passé en vol (sert à reconnaître un vrai atterrissage)
     if (!s.onGround && s.agl > 100 && s.ias > 80) this.flight.airMs = (this.flight.airMs || 0) + (this.prev && this.prev.t && s.t ? Math.min(2000, s.t - this.prev.t) : 250) * this.timeScale;
     this._updatePhase(s);
+    if (!this.paused && this.flight.descentArmed)
+      this._engageManagedDescent().catch(e => this.log('Descente gérée : ' + e.message));
     if (!s.onGround || !['PARKED', 'TAXI_OUT'].includes(this.phase)) delete this.flight.depBaroPending;
     if (this.flight.depBaroPending) this.departureBaro(this.flight.depBaroPending);
     if (!this.paused) this._phaseLogic(s);
@@ -752,9 +778,48 @@ class Copilot extends EventEmitter {
     }
   }
 
-  _tdAhead() {
-    const td = this._mcduPublic().td;
-    return !!(td && td.mins !== null && td.mins > 0.5);
+  _managedClearanceValid(ft, plan) {
+    return !this.paused && this.atc === 'atclat' && this.atcLat &&
+      clearancePlanKey(this.atcLat) === plan && Number(this.atcLat.clearedFt) === ft &&
+      this.state?.onGround === false && ['CLIMB', 'CRUISE', 'DESCENT', 'APPROACH'].includes(this.phase) &&
+      Number.isFinite(this.state.alt) && this.state.alt > ft + 100;
+  }
+
+  _managedDescentDue() {
+    if (this.phase === 'DESCENT') return true;
+    const r = this.mcduInfo.td;
+    const age = Date.now() - r?.seenAt;
+    const minutes = r ? mcdu.minutesUntil(r.utc, this.state?.zulu) : null;
+    return this.settings.watchMcdu && age >= 0 && age <= 180000 && minutes !== null && minutes <= 0 && minutes >= -5;
+  }
+
+  async _engageManagedDescent(record = this.flight.descentArmed) {
+    if (!record || record.engaging) return false;
+    const flight = this.flight;
+    const current = () => this.flight === flight && flight.descentArmed === record;
+    if (!this._managedClearanceValid(record.ft, record.plan) || this.phase === 'APPROACH') {
+      if (current()) delete flight.descentArmed;
+      return false;
+    }
+    if (!this._managedDescentDue()) return false;
+    if (Date.now() < (this.atcBusyUntil || 0)) return false;
+    record.engaging = true;
+    const shown = await this.ac.fcuAltitudeShown();
+    if (!current() || !this._managedClearanceValid(record.ft, record.plan) ||
+        this.phase === 'APPROACH' || Date.now() < (this.atcBusyUntil || 0) || !this._managedDescentDue()) {
+      if (current()) record.engaging = false;
+      return false;
+    }
+    delete flight.descentArmed; // une seule tentative de mode par clairance
+    if (shown !== record.ft) {
+      this.warn('Check the FCU altitude', 'Je ne pousse pas ALT : le FCU n’affiche plus l’altitude autorisée.');
+      return true;
+    }
+    const sent = await this.ac.pushAltitude();
+    this.log(`Descente gérée : ALT poussé pour ${record.ft} ft, résultat de la commande ${sent ? 'envoyée' : 'échec'}.`);
+    if (sent) this.say('Managed descent selected, check DES', 'Bouton ALT poussé. Vérifie que le FMA affiche DES.');
+    else this.warn('Unable to push ALT, check FCU', 'Je n’ai pas pu pousser ALT. Vérifie le FCU.');
+    return true;
   }
 
   _mcduLogic(s) {
@@ -807,16 +872,12 @@ class Copilot extends EventEmitter {
           else if (atc !== 'autonome') this.info('Pense à demander la descente au contrôle.');
         });
       }
-      if (info.td.mins <= 0) this.once(key + 'now', async () => {
-        if (this.flight.descentArmed) {
-          await this.ac.pushAltitude();
-          this.flight.descentArmed = null;
-          this.say('Top of descent, descending', 'Point de descente : descente gérée engagée');
-        } else this.say('Top of descent', 'Nous sommes au point de descente');
+      if (info.td.mins <= 0) this.once(key + 'now', () => {
+        if (!this.flight.descentArmed) this.say('Top of descent', 'Nous sommes au point de descente');
       });
       if (info.td.mins <= -1.5 && s.vs > -300) this.once(key + 'late', () => {
+        if (this.flight.descentArmed) return;
         this.warn('We are past top of descent', 'On a dépassé le point de descente');
-        if (this.flight.descentArmed) { this.ac.pushAltitude(); this.flight.descentArmed = null; this.say('Descending', 'Descente gérée engagée'); return; }
         if (atc === 'atclat') this.ask('atc-descent', 'Request descent?', 'Je demande la descente au contrôle ?', { auto: a.stepClimb, valid: () => this.phase === 'CRUISE', onYes: () => this.requestAtc('descent') });
       });
     }

@@ -164,6 +164,11 @@ class Aircraft {
     } finally { this._baroBusy = false; }
   }
 
+  async fcuAltitudeShown() {
+    const n = await this.read(this.ctl('fcuAltitude').display);
+    return Number.isInteger(n) && n >= 100 && n <= 49000 ? n : null;
+  }
+
   async setFcuAltitude(feet) {
     if (!Number.isInteger(feet) || feet < 100 || feet > 49000 || feet % 100 !== 0 || this._fcuBusy) return false;
     this._fcuBusy = true;

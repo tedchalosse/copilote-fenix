@@ -170,7 +170,7 @@ test('descente autorisée avant le T/D : niveau affiché, descente lancée au T/
   const z0 = 50000;
   const st = (zulu) => co.onState({ ias: 280, alt: 35000, agl: 34500, vs: 0, onGround: false, gs: 450, zulu, enginesRunning: 2, lv: demo.lv, t: Date.now() });
   co.phase = 'CRUISE'; co.settings.watchMcdu = true;
-  co.mcduInfo.td = { utc: { h: Math.floor((z0 + 300) / 3600), m: Math.floor(((z0 + 300) % 3600) / 60) }, mins: 5 };
+  co.mcduInfo.td = { utc: { h: Math.floor((z0 + 300) / 3600), m: Math.floor(((z0 + 300) % 3600) / 60) }, mins: 5, seenAt: Date.now() };
   co.mcduInfo.lastScan = Date.now() + 1e9; // pas de lecture du MCDU de démo
   co.atcLink = { request: async () => true };
   demo.lv.N_FCU_ALTITUDE = 35000;
@@ -180,7 +180,7 @@ test('descente autorisée avant le T/D : niveau affiché, descente lancée au T/
   for (let i = 0; i < 30; i++) { st(z0); co.setAtcLat({ app: 'ATC', clearedFt: 10000, lastAtc: { at: 1, station: 'Paris Contrôle', text: 'descendez à votre discrétion niveau 100' } }); await new Promise((r) => setTimeout(r, 200)); }
   assert.strictEqual(demo.lv.N_FCU_ALTITUDE, 10000, 'FL100 affiché');
   assert.strictEqual(demo.lv.S_FCU_ALTITUDE || 0, knob0, 'pas encore de descente avant le T/D');
-  assert.strictEqual(co.flight.descentArmed, 10000);
+  assert.strictEqual(co.flight.descentArmed.ft, 10000);
   st(z0 + 360); // T/D passé
   await new Promise((r) => setTimeout(r, 400));
   assert.strictEqual(demo.lv.S_FCU_ALTITUDE, knob0 - 1, 'bouton poussé au T/D (descente gérée)');

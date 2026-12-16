@@ -108,13 +108,16 @@ test('clairance Fenix : échec du réglage interdit une confirmation vocale ou u
   const called = [];
   let answer;
   const st = { clearedFt: 7000 };
-  const ctx = { _mcduPublic: () => ({}), mcduInfo:{},
-    settings: {auto:{}}, view:{fcuAlt:35000}, state:{onGround:false,alt:35000}, atcLat:st,
-    ac: { setFcuAltitude: async () => false, pullAltitude: async () => { called.push('pull'); return true; } },
-    ask: (_id, _en, _fr, { onYes }) => { answer = onYes; },
-    say: en => called.push(en),
-  };
-  Copilot.prototype._atcLatLogic.call(ctx, null, st);
+  const ctx = new Copilot({profile, aircraft: {
+    setFcuAltitude: async () => false,
+    pushAltitude: async () => { called.push('push'); return true; },
+    pullAltitude: async () => { called.push('pull'); return true; },
+  }});
+  ctx.phase = 'CRUISE'; ctx.view.fcuAlt = 35000;
+  ctx.state = {onGround:false,alt:35000}; ctx.atcLat=st;
+  ctx.ask = (_id, _en, _fr, { onYes }) => { answer = onYes; };
+  ctx.say = en => called.push(en);
+  ctx._atcLatLogic(null, st);
   await answer();
   assert.deepEqual(called, ['Unable to set altitude, check FCU']);
 });
@@ -163,4 +166,77 @@ test('QNH ATC : aucune écriture à 0 hPa puis réglage à 1019 quand le Fenix e
   assert.equal(announcements.length, 1);
   await start();
   assert.equal(announcements.length, 1);
+});
+
+function managedFixture({ zulu = 36001, selected = 35000, succeeds = true } = {}) {
+  const calls = [], notices = [];
+  let shown = selected, answer;
+  const co = new Copilot({ profile, aircraft: {
+    setFcuAltitude: async (ft) => { calls.push(['set',ft]); shown = ft; return true; },
+    fcuAltitudeShown: async () => shown,
+    pushAltitude: async () => { calls.push(['push']); return succeeds; },
+    pullAltitude: async () => { calls.push(['pull']); return true; },
+  }});
+  co.phase = 'CRUISE';
+  co.state = { onGround:false,alt:35000,zulu };
+  co.view.fcuAlt = shown;
+  co.ask = (_id, _en, _fr, q) => { answer = q.onYes; };
+  co.on('bubble', b => notices.push(b.en));
+  const allow = (ft) => co.setAtcLat({ clearedFt:ft, plan:{callsign:'LAT5324',origin:'EGCC',dest:'LFPG'} });
+  const tod = (seenAt = Date.now()) => { co.mcduInfo.td = { utc:{h:10,m:0}, seenAt }; };
+  return { co,calls,notices,allow,tod,answer:()=>answer(),manualAlt:ft=>{shown=ft;} };
+}
+
+test('descente gérée : sans clairance pas de push, clairance tardive déclenche même si l’altitude est déjà sélectionnée', async () => {
+  const f = managedFixture({selected:12000});
+  f.tod();
+  await f.co._engageManagedDescent();
+  assert.deepEqual(f.calls, []);
+  f.allow(12000);
+  await f.answer();
+  assert.deepEqual(f.calls, [['set',12000],['push']]);
+  assert.match(f.notices.at(-1), /check DES/);
+  await f.co._engageManagedDescent();
+  assert.equal(f.calls.length, 2, 'pas de deuxième poussée');
+});
+
+test('descente gérée : T/D illisible ou périmé, aucune poussée ; prise en compte après lecture récente', async () => {
+  const f = managedFixture();
+  f.allow(11000);
+  await f.answer();
+  assert.deepEqual(f.calls,[['set',11000]]);
+  f.tod(Date.now()-181000);
+  await f.co._engageManagedDescent();
+  assert.deepEqual(f.calls,[['set',11000]]);
+  f.tod();
+  await f.co._engageManagedDescent();
+  assert.deepEqual(f.calls,[['set',11000],['push']]);
+});
+
+test('descente gérée : altitude changée manuellement ou liaison perdue interdit la poussée', async () => {
+  const f = managedFixture({zulu:35900});
+  f.tod(); f.allow(12000);
+  await f.answer();
+  f.manualAlt(8000);
+  f.co.state.zulu=36000;
+  await f.co._engageManagedDescent();
+  assert.deepEqual(f.calls,[['set',12000]]);
+  assert.match(f.notices.at(-1), /Check the FCU altitude/);
+
+  const g = managedFixture({zulu:35900});
+  g.tod(); g.allow(12000);
+  await g.answer();
+  g.co.setAtcLat(null);
+  g.co.state.zulu=36000;
+  await g.co._engageManagedDescent();
+  assert.deepEqual(g.calls,[['set',12000]]);
+  assert(!g.co.flight.descentArmed);
+});
+
+test('descente gérée : échec du push signalé sans repli vers OP DES', async () => {
+  const f = managedFixture({succeeds:false});
+  f.tod(); f.allow(13000);
+  await f.answer();
+  assert.deepEqual(f.calls,[['set',13000],['push']]);
+  assert.match(f.notices.at(-1), /Unable to push ALT/);
 });
