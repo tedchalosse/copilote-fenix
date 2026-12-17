@@ -42,7 +42,11 @@ test('ordres du pilote', { timeout: 60000 }, async () => {
   }
   await check('apu off', () => lv.S_OH_ELEC_APU_MASTER === 0 && lv.S_OH_PNEUMATIC_APU_BLEED === 0);
   await check('apu start', () => lv.S_OH_ELEC_APU_MASTER === 1 && writes.some(([k, v]) => k === 'S_OH_ELEC_APU_START' && v === 1));
-  await check('line up flow', () => lv.S_OH_EXT_LT_STROBE === 2 && lv.S_OH_EXT_LT_NOSE === 2 && lv.S_OH_EXT_LT_RWY_TURNOFF === 1);
+  const ground = setup(false);
+  assert.strictEqual(await ground.co.cmd('line up flow'), true);
+  assert.strictEqual(ground.demo.lv.S_OH_EXT_LT_STROBE, 2);
+  assert.strictEqual(ground.demo.lv.S_OH_EXT_LT_NOSE, 2);
+  assert.strictEqual(ground.demo.lv.S_OH_EXT_LT_RWY_TURNOFF, 1);
   await check('after landing flow', () => lv.S_FC_FLAPS === 0 && lv.S_OH_EXT_LT_STROBE === 1 && lv.S_OH_EXT_LT_NOSE === 1);
   await check('shutdown flow', () => lv.S_OH_SIGNS === 0 && lv.S_OH_EXT_LT_BEACON === 0 && lv.S_OH_EXT_LT_STROBE === 0);
   // FCU : de 36000 à 7000 ft, puis montée tirée

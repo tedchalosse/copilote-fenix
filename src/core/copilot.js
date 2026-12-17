@@ -412,6 +412,7 @@ class Copilot extends EventEmitter {
     if (!s.onGround || !['PARKED', 'TAXI_OUT'].includes(this.phase)) delete this.flight.depBaroPending;
     if (this.flight.depBaroPending) this.departureBaro(this.flight.depBaroPending);
     if (!this.paused) this._phaseLogic(s);
+    this.maybeLineUpFromAtc();
     if (!this.paused) this._gsxLogic(prevGsx, this.gsx, s);
     if (this.settings.auto.lights && this.atc === 'atclat' && this.atcLat?.phase === 'taxi' &&
         Date.now() >= (this.atcBusyUntil || 0)) {
@@ -532,7 +533,7 @@ class Copilot extends EventEmitter {
       this._logSpeeds('Début du décollage', this.state);
       const missing = [!this.view.v1 && 'V1', !this.view.vr && 'VR'].filter(Boolean);
       if (missing.length) this.info(`En attente des vitesses du Fenix (${missing.join(', ')}).`);
-      if (this.view.landingLights !== 'on') this.flowLineUp(true);
+      if (a.lights) void this.flowLineUp('roll');
     }
     if (p === 'DESCENT') this.info('Début de descente.');
     if (p === 'APPROACH') this.info('Approche : je surveille la configuration.');
@@ -1146,12 +1147,78 @@ class Copilot extends EventEmitter {
     this.say('Ground spoilers armed, autobrake max. Set takeoff flaps after performance.', 'Spoilers armés, autobrake MAX. Volets inchangés : après ta PERF, sélectionne-les ou donne-moi la position voulue.');
   }
 
-  async flowLineUp(fromTakeoff = false) {
-    await this.ac.set('strobe', 'on');
-    await this.ac.set('landingLights', 'on');
-    await this.ac.set('noseLight', 'takeoff');
-    await this.ac.set('rwyTurnoff', 'on');
-    this.say('Lights set for takeoff', fromTakeoff ? 'J\'ai allumé les phares pour le décollage' : 'Phares, strobes et phare de piste allumés');
+  lineupLightsReady(mode, flight) {
+    if (this.flight !== flight || this.paused || this.state?.onGround !== true || this._gsxPushing()) return false;
+    if (mode === 'manual') return ['PARKED', 'TAXI_OUT', 'TAKEOFF'].includes(this.phase);
+    return this.state.enginesRunning >= 2 && this.settings.auto.lights &&
+      (mode === 'roll' ? this.phase === 'TAKEOFF' : ['TAXI_OUT', 'TAKEOFF'].includes(this.phase));
+  }
+
+  maybeLineUpFromAtc() {
+    const st = this.atcLat, last = st?.lastAtc;
+    if (this.atc !== 'atclat' || this.phase !== 'TAXI_OUT' || !this.lineupLightsReady('clearance', this.flight) ||
+        st?.phase !== 'takeoff' || !st.plan?.callsign || !st.depRwy || !Number.isFinite(last?.at) ||
+        Date.now() - last.at < 0 || Date.now() - last.at > 90000 ||
+        !/(?:autoris[eé](?: au)? d[eé]collage|cleared for takeoff)/i.test(last.text || '') ||
+        Date.now() < (this.atcBusyUntil || 0)) return;
+    const token = clearancePlanKey(st) + '/' + last.at;
+    if (this.flight.lineUpClearance === token) return;
+    this.flight.lineUpClearance = token;
+    void this.flowLineUp('clearance');
+  }
+
+  async flowLineUp(mode = 'manual') {
+    const flight = this.flight;
+    if (!this.lineupLightsReady(mode, flight)) {
+      if (mode === 'manual') this.info('Procédure d’alignement indisponible : avion au sol, au départ, hors repoussage.');
+      return false;
+    }
+    if (flight.lineUpLightsPending) return flight.lineUpLightsPending;
+    const work = (async () => {
+      const expected = [];
+      const names = [['strobe', 'on', ['STROBE']], ['landingLights', 'on', ['LAND L', 'LAND R']],
+        ['noseLight', 'takeoff', ['NOSE']], ['rwyTurnoff', 'on', ['RWY TURN OFF']]];
+      for (const [k, pos, labels] of names) {
+        const c = this.profile.controls[k];
+        (c.lvars || [c.lvar]).forEach((lv, i) => expected.push({ lv, target: c.values[pos], label: labels[i] }));
+      }
+      const read = async lv => { try { return await this.ac.read(lv); } catch { return null; } };
+      let values = await Promise.all(expected.map(x => read(x.lv)));
+      if (!this.lineupLightsReady(mode, flight)) return false;
+      const matches = (v, target) => Number.isFinite(v) && Math.round(v) === target;
+      const wrong = expected.filter((x, i) => !matches(values[i], x.target));
+      if (!wrong.length) {
+        if (mode === 'manual') this.say('Takeoff lights checked', 'Feux de décollage vérifiés.');
+        return true;
+      }
+      for (const x of wrong) {
+        if (!this.lineupLightsReady(mode, flight)) return false;
+        try {
+          const sent = await this.ac.write(x.lv, x.target);
+          this.log('Feux décollage : ' + x.label + ' commande ' + (sent ? 'envoyée' : 'en échec'));
+        } catch { this.log('Feux décollage : ' + x.label + ' commande en échec'); }
+      }
+      // La trame SimConnect est lue toutes les 250 ms ; les commandes écrites
+      // ne prouvent pas à elles seules que le Fenix a pris leur position.
+      for (let n = 0; n < 5; n++) {
+        if (n) await wait(250);
+        if (!this.lineupLightsReady(mode, flight)) return false;
+        values = await Promise.all(expected.map(x => read(x.lv)));
+        if (!this.lineupLightsReady(mode, flight)) return false;
+        if (expected.every((x, i) => matches(values[i], x.target))) {
+          this.say('Takeoff lights checked', 'Feux de décollage vérifiés.');
+          return true;
+        }
+      }
+      const unverified = expected.filter((x, i) => !matches(values[i], x.target)).map(x => x.label).join(', ');
+      this.log('Feux décollage non confirmés : ' + unverified);
+      this.warn('Check takeoff lights', 'Feux de décollage non confirmés : ' + unverified + '. Vérifie le panneau supérieur.');
+      return false;
+    })();
+    flight.lineUpLightsPending = work;
+    try { return await work; }
+    catch (e) { this.log('Feux de décollage : ' + e.message); return false; }
+    finally { delete flight.lineUpLightsPending; }
   }
 
   async flowAfterLanding() {
@@ -1234,7 +1301,7 @@ class Copilot extends EventEmitter {
     if (c === 'check perf appr' || c === 'check approach performance' || c === 'check perf') return this.checkPerfAppr();
     if (c === 'taxi clearance received') return this.departureTaxiLights(true);
     if (c === 'taxi flow' || c === 'after start flow') return this.flowTaxi();
-    if (c === 'line up flow' || c === 'before takeoff flow' || c === 'lineup flow') return this.flowLineUp(false);
+    if (c === 'line up flow' || c === 'before takeoff flow' || c === 'lineup flow') return this.flowLineUp();
     if (c === 'after landing flow') return this.flowAfterLanding();
     if (c === 'shutdown flow') return this.flowShutdown();
     const cl = c.match(/^(?:checklist )?(.+?)(?: checklist)?$/);

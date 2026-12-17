@@ -1,0 +1,29 @@
+# Version de test : fabrique l'installateur SANS rien publier (personne ne la reçoit en mise à jour).
+# Se lance quand on pousse une branche « test-… ». L'installateur est dans les fichiers du lancement (onglet Actions).
+name: Vérifier Copilote Fenix Test.14
+on:
+  push:
+    branches: ['preview-fenix-feux-0.6.0-test.14']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/preview-fenix-feux-0.6.0-test.14'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Tests
+        run: npm test
+      - name: Fabriquer l'installateur
+        run: npm run dist
+      - name: Ranger l'installateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: Copilote-feux-0.6.0-test.14
+          path: dist/Copilote-Fenix-Setup-*.exe
+          retention-days: 30
