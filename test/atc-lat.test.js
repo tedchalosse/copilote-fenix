@@ -50,7 +50,7 @@ test('palier MCDU demandé une fois et FCU immobile avant la clairance', async (
     setFcuAltitude: async ft => { writes.push(ft); return true; },
     pullAltitude: async () => true
   }, profile, settings: {atcMode:'atclat'}, settleMs:0 });
-  co.phase = 'CRUISE'; co.state = {alt:35000}; co.view = {fcuAlt:35000};
+  co.phase = 'CRUISE'; co.state = {alt:35000,onGround:false}; co.view = {fcuAlt:35000};
   const link = {request: async (kind, fl) => { calls.push([kind,fl]); return true; }};
   const wait = {phase:'cruise', clearedFt:35000, plan:{callsign:'LAT1'}};
   co.setAtcLat(wait,link);
