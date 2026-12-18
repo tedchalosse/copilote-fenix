@@ -104,6 +104,7 @@ class Copilot extends EventEmitter {
     const was = !!this.atcLat;
     const prev = this.atcLat;
     this.atcLat = st || null;
+    this.atcLatRecu = st ? Date.now() : 0;
     const planChanged = !!st && !!prev && clearancePlanKey(st) !== clearancePlanKey(prev);
     if (planChanged) {
       this.atcHandledStep = undefined;
@@ -122,10 +123,38 @@ class Copilot extends EventEmitter {
         this.info(st ? 'ATC Les Ailes Tricolores relié : je suis les niveaux qu\'il autorise et je fais les demandes de palier.' : 'ATC Les Ailes Tricolores n\'est plus relié.');
       }
     }
-    // QNH du départ donné par l'ATC (clearance) : le copilote règle son altimètre
-    if (st && this.atc === 'atclat' && Number(st.depQnh) > 900 && st.squawk) this.departureBaro(Number(st.depQnh));
+    if (st && this.atc === 'atclat') {
+      this.atcLatDepartureSeen = true;
+      delete this.flight.depBaroPending;
+      this._initialQnhFromAtc(st);
+    }
     // rien tant que le simulateur n'est pas chargé et l'avion stable (sinon il agit dans le vide)
     if (st && this.atc === 'atclat' && !this.paused && this.phase) this._atcLatLogic(prev, st);
+  }
+
+  // Un ancien ATC ou une trame incomplète ne vaut pas une fin de lecture.
+  _initialClearance(st) {
+    const tx = st?.initialClearanceAudio;
+    if (!tx || !['cleared','push','taxi','holding'].includes(st.phase) || !['audio','text'].includes(tx.mode) || tx.status !== 'complete' ||
+        typeof tx.id !== 'string' || !tx.id || tx.id.length > 200 ||
+        !Number.isFinite(tx.at) || Date.now() - tx.at > 30 * 60_000 || tx.at > Date.now() + 2000 ||
+        this.atc !== 'atclat' || Date.now() - (this.atcLatRecu || 0) > 4000 || this.paused || this.state?.onGround !== true ||
+        !['PARKED','TAXI_OUT'].includes(this.phase) || this.atcInitialCancelled === tx.id) return null;
+    return tx;
+  }
+
+  _initialQnhFromAtc(st) {
+    const tx = this._initialClearance(st), q = Math.round(Number(st.depQnh));
+    if (!tx || tx.depQnh !== q || !st.squawk || q <= 900 || q >= 1100 || !Number.isFinite(q) || !this.settings.auto.baro ||
+        this.atcInitialQnh === tx.id || !this.ac.qnhReady(this.baroSide())) return;
+    const valid = () => this._initialClearance(this.atcLat)?.id === tx.id && this.atcLat.initialClearanceAudio.depQnh === q &&
+      Math.round(Number(this.atcLat?.depQnh)) === q && this.settings.auto.baro;
+    this.atcInitialQnh = tx.id;
+    this.departureBaro(q, valid).catch(e => this.log('QNH ATC : ' + e.message));
+  }
+
+  _requiresDepartureAudio() {
+    return this.atc === 'atclat' || (this.settings.atcMode === 'auto' && this.atcLatDepartureSeen);
   }
 
   // Durée estimée d'un message du contrôleur (voix Azure : environ 14 caractères par seconde).
@@ -139,22 +168,31 @@ class Copilot extends EventEmitter {
       this.emit('bubble', { en: null, fr: `${last.station} : ${last.text}`, kind: 'atc', t: Date.now() });
       this.atcBusyUntil = Date.now() + Copilot.speechMs(last.text) / this.timeScale + this.reactionMs();
     }
-    if (Date.now() < (this.atcBusyUntil || 0)) return;
+    const grounded = this.state?.onGround === true, airborne = this.state?.onGround === false;
+    const initial = grounded ? this._initialClearance(st) : null;
+    if (!initial && Date.now() < (this.atcBusyUntil || 0)) return;
     // niveau / altitude autorisés (on retient ce qui a déjà été traité)
     const ft = Number(st.clearedFt);
     if (this.atcHandledFt === undefined) this.atcHandledFt = NaN; // déjà au FCU : « already » évite un geste inutile
     const already = Number.isFinite(this.view.fcuAlt) && Math.abs(this.view.fcuAlt - ft) < 50;
-    if (Number.isFinite(ft) && ft > 0 && ft !== this.atcHandledFt && this.state) {
-      this.atcHandledFt = ft;
+    if (Number.isFinite(ft) && ft > 0 && this.state && (grounded ? initial && initial.clearedFt === ft && this.atcInitialAltitude !== initial.id : airborne && ft !== this.atcHandledFt)) {
+      if (airborne || already) this.atcHandledFt = ft;
+      if (initial && already) this.atcInitialAltitude = initial.id;
       const down = this.state.onGround === false && Number.isFinite(this.state.alt) && ft < this.state.alt;
       if (!already || down) {
         const lvl = ft >= 10000 && ft % 1000 === 0 && ft >= (this.settings.transAlt || 5000) + 1000 ? flText(ft) : `${spellDigits(ft)} feet`;
         const fr = ft >= 10000 ? `FL${Math.round(ft / 100)}` : `${ft} ft`;
         if (this.state.onGround) {
-          this.ask('atc-alt-' + ft, `Initial climb ${lvl}, set?`, `Le contrôle nous donne ${fr} en montée initiale. Je l'affiche au FCU ?`, {
-            auto: a.atcAltitude !== false, valid: () => this.atcLat && Number(this.atcLat.clearedFt) === ft,
+          const valid = () => this._initialClearance(this.atcLat)?.id === initial.id && this.atcLat.initialClearanceAudio.clearedFt === ft && Number(this.atcLat?.clearedFt) === ft;
+          this.ask('atc-alt-initial-' + initial.id, `Initial climb ${lvl}, set?`, `Le contrôle nous donne ${fr} en montée initiale. Je l'affiche au FCU ?`, {
+            auto: a.atcAltitude !== false, valid,
+            onNo: () => { if (valid()) this.atcInitialAltitude = initial.id; },
             onYes: async () => {
-              const ok = await this.ac.setFcuAltitude(ft);
+              if (!valid()) return;
+              this.atcInitialAltitude = initial.id;
+              this.atcHandledFt = ft;
+              const ok = await this.ac.setFcuAltitude(ft, valid);
+              if (!valid()) return;
               this.say(ok ? `${lvl} set` : 'Unable to set altitude, check FCU', ok ? `${fr} affiché au FCU` : 'Je n\'ai pas pu afficher l\'altitude : vérifie le FCU');
             },
           });
@@ -194,6 +232,7 @@ class Copilot extends EventEmitter {
         }
       }
     }
+    if (Date.now() < (this.atcBusyUntil || 0)) return; // ne change pas le délai des autres procédures
     // code transpondeur donné par le contrôle
     const sq = st.squawk ? String(st.squawk).padStart(4, '0') : null;
     // déjà affiché dans l'avion : rien à faire. Pas encore réussi (avion pas sous tension) : nouvel essai toutes les 30 s
@@ -410,7 +449,7 @@ class Copilot extends EventEmitter {
     if (!this.paused && this.flight.descentArmed)
       this._engageManagedDescent().catch(e => this.log('Descente gérée : ' + e.message));
     if (!s.onGround || !['PARKED', 'TAXI_OUT'].includes(this.phase)) delete this.flight.depBaroPending;
-    if (this.flight.depBaroPending) this.departureBaro(this.flight.depBaroPending);
+    if (this.flight.depBaroPending && !this._requiresDepartureAudio()) this.departureBaro(this.flight.depBaroPending);
     if (!this.paused) this._phaseLogic(s);
     this.maybeLineUpFromAtc();
     if (!this.paused) this._gsxLogic(prevGsx, this.gsx, s);
@@ -541,6 +580,7 @@ class Copilot extends EventEmitter {
       this.ask('after-landing-flow', 'After landing flow?', 'Je fais la procédure après atterrissage ?', { onYes: () => this.flowAfterLanding() });
     }
     if (p === 'PARKED') { delete this.flight.taxiLights; this.flight.taxiFlowDone = false; this.flight.beforePushDone = false; this.flight.apuDepDone = false; this.flight.pushSeen = false; this.flight.pushEnded = false; }
+    if (p === 'PARKED' && old === 'TAXI_IN') this.atcLatDepartureSeen = false;
     if (p === 'PARKED' && old === 'TAXI_IN' && a.flows && this.flight.realLanding) {
       this.ask('shutdown-flow', 'Shutdown flow?', 'Je fais la procédure d\'arrêt (seat belts, beacon, phares) ?', { onYes: () => this.flowShutdown() });
     }
@@ -1091,7 +1131,7 @@ class Copilot extends EventEmitter {
 
   async beforePushback(why) {
     this.departureApu();
-    if (!this.flight.depBaro && this.state && this.state.slp > 900) {
+    if (!this._requiresDepartureAudio() && !this.flight.depBaro && this.state && this.state.slp > 900) {
       const aq = this.atcLat && Number(this.atcLat.depQnh);
       this.departureBaro(aq > 900 && aq < 1100 ? aq : this.state.slp);
     }
@@ -1328,9 +1368,9 @@ class Copilot extends EventEmitter {
     this.warn('Check your altimeter', kind === 'std' ? `Ton altimètre est encore en ${shown} : passe-le en STD.` : `Ton altimètre affiche ${shown}, le QNH est ${q}.`);
   }
 
-  // QNH du départ : réglé de son côté dès qu'il est connu (clearance de l'ATC, sinon avant le repoussage)
-  async departureBaro(q) {
-    if (this.flight.depBaro || !this.settings.auto.baro || this.paused ||
+  // QNH du départ : après la clairance confirmée ATC LAT, sinon avant le repoussage
+  async departureBaro(q, valid) {
+    if ((valid ? !valid() : this.flight.depBaro) || !this.settings.auto.baro || this.paused ||
         !this.state?.onGround || !['PARKED', 'TAXI_OUT'].includes(this.phase)) return;
     q = Math.round(q);
     if (!Number.isFinite(q) || q < 800 || q > 1100) return;
@@ -1342,7 +1382,8 @@ class Copilot extends EventEmitter {
     }
     delete this.flight.depBaroPending;
     this.flight.depBaro = true;
-    const ok = await this.ac.setQnh(q, side);
+    const ok = await this.ac.setQnh(q, side, valid);
+    if (valid && !valid()) return;
     if (side === 'both') return this.say(ok ? `QNH ${spellDigits(q)} set` : 'Check altimeter setting', ok ? `QNH du départ ${q} affiché` : `QNH ${q} : vérifie l'affichage`);
     this.say(`QNH ${spellDigits(q)}`, ok ? `QNH du départ ${q} affiché de mon côté, à toi.` : `QNH ${q} : je n'ai pas pu régler mon altimètre.`);
     if (ok) this.crossCheckBaro('qnh', q);
@@ -1414,6 +1455,8 @@ class Copilot extends EventEmitter {
     this.busy = false;
     this.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
     const st = this.atcLat;
+    this.atcInitialCancelled = st?.initialClearanceAudio?.id || this.atcInitialCancelled;
+    this.atcLatDepartureSeen = !!st && this.atc === 'atclat';
     this.atcHandledFt = st ? Number(st.clearedFt) : NaN;
     this.atcHandledSquawk = st && st.squawk ? String(st.squawk).padStart(4, '0') : null;
     this.atcHandledStep = st && st.stepOffer ? st.stepOffer.fl : undefined;

@@ -133,9 +133,9 @@ class Aircraft {
     });
   }
 
-  async setQnh(hpa, side = 'both') {
+  async setQnh(hpa, side = 'both', valid = () => true) {
     const target = Math.round(hpa);
-    if (!Aircraft.validHpa(target) || !this.qnhReady(side) || this._baroBusy) return false;
+    if (!Aircraft.validHpa(target) || !this.qnhReady(side) || this._baroBusy || !valid()) return false;
     this._baroBusy = true;
     try {
       const enc = this.ctl('baroEncoder');
@@ -143,8 +143,8 @@ class Aircraft {
         const f = Aircraft.sideFilter(seat);
         const mode = enc.mode.find(f);
         const counter = enc.counters.find(f);
-        if (!mode || !counter || !(await this.write(mode, enc.hpa))) return false;
-        if (this.baroOf(seat).std && !(await this.setBaroStd(false, seat))) return false;
+        if (!mode || !counter || !valid() || !(await this.write(mode, enc.hpa))) return false;
+        if (!valid() || (this.baroOf(seat).std && !(await this.setBaroStd(false, seat)))) return false;
         if (!this.demo) await wait(600);
         for (let attempt = 0; attempt < 16; attempt++) {
           const shown = this.baroOf(seat);
@@ -152,7 +152,7 @@ class Aircraft {
           if (shown.hpa === target) break;
           const clicks = Math.sign(target - shown.hpa) * Math.min(20, Math.abs(target - shown.hpa));
           this.log(`QNH ${seat} : affiché ${shown.hpa}, voulu ${target}, ${clicks} cran(s)`);
-          if (!(await this.stepCounter(counter, clicks))) return false;
+          if (!valid() || !(await this.stepCounter(counter, clicks))) return false;
           if (!this.demo) await wait(600);
           if (this.baroOf(seat).hpa !== shown.hpa + clicks) return false;
         }
@@ -169,8 +169,8 @@ class Aircraft {
     return Number.isInteger(n) && n >= 100 && n <= 49000 ? n : null;
   }
 
-  async setFcuAltitude(feet) {
-    if (!Number.isInteger(feet) || feet < 100 || feet > 49000 || feet % 100 !== 0 || this._fcuBusy) return false;
+  async setFcuAltitude(feet, valid = () => true) {
+    if (!Number.isInteger(feet) || feet < 100 || feet > 49000 || feet % 100 !== 0 || this._fcuBusy || !valid()) return false;
     this._fcuBusy = true;
     try {
       const c = this.ctl('fcuAltitude');
@@ -180,6 +180,7 @@ class Aircraft {
       let first = true;
       // Bursts are bounded and the display must match before the next write.
       for (let attempt = 0; attempt < 30; attempt++) {
+        if (!valid()) return false;
         if (shown === feet) return true;
         if (!Number.isInteger(shown) || shown < 100 || shown > 49000) return false;
         const remaining = feet - shown;
@@ -196,7 +197,7 @@ class Aircraft {
         const clicks = Math.sign(remaining) * Math.min(first || unaligned ? 1 : 4, Math.floor(Math.abs(remaining) / step));
         first = false;
         const base = await this.read(c.encoder);
-        if (!clicks || !Number.isFinite(base) || !(await this.writeCounter(c.encoder, base + clicks))) return false;
+        if (!clicks || !Number.isFinite(base) || !valid() || !(await this.writeCounter(c.encoder, base + clicks))) return false;
         let next;
         for (let poll = 0; poll < 6; poll++) {
           if (!this.demo) await wait(250);

@@ -240,3 +240,50 @@ test('descente gérée : échec du push signalé sans repli vers OP DES', async 
   assert.deepEqual(f.calls,[['set',13000],['push']]);
   assert.match(f.notices.at(-1), /Unable to push ALT/);
 });
+
+test('clairance initiale : QNH et altitude attendent le signal exact, puis ne jouent qu’une fois', async () => {
+  const calls=[], questions=[];
+  const co=new Copilot({profile,aircraft:{qnhReady:()=>true,setQnh:async(q)=>{calls.push(['QNH',q]);return true;},setFcuAltitude:async(ft)=>{calls.push(['FCU',ft]);return true;}}});
+  co.state={onGround:true,alt:360};co.phase='PARKED';co.view.fcuAlt=35000;
+  co.ask=(id,_en,_fr,options)=>{if(id.startsWith('atc-alt-initial'))questions.push(options);};
+  co.crossCheckBaro=()=>{};
+  const base={app:'ATC',phase:'cleared',clearedFt:7000,depQnh:1019,squawk:'1234',lastAtc:{at:1,text:'Clairance longue encore en lecture'}};
+  const tx={id:'flight-1-clearance-1',at:Date.now(),depQnh:1019,clearedFt:7000};
+  const record=(status,mode,extra={})=>({...base,initialClearanceAudio:{...tx,status,mode,...extra}});
+  for(const s of [base,record('pending',null),record('failed',null),record('complete',null),record('complete','audio',{at:Date.now()-1900000}),record('complete','audio',{depQnh:1018,clearedFt:8000})]) {
+    co.setAtcLat(s); assert.deepEqual(calls,[]); assert.deepEqual(questions,[]);
+  }
+  co.paused=true;co.setAtcLat(record('complete','audio'));
+  assert.deepEqual(calls,[]);assert.deepEqual(questions,[]);
+  co.paused=false;co.setAtcLat(record('complete','audio'));
+  assert.deepEqual(calls,[['QNH',1019]]); assert.equal(questions.length,1);
+  await questions[0].onYes();
+  co.setAtcLat(record('complete','audio'));
+  assert.deepEqual(calls,[['QNH',1019],['FCU',7000]]);
+  assert.equal(questions.length,1);
+  co.cancelFlight();
+});
+
+test('clairance initiale : nouveau vol, lien perdu, pause ou réponse trop ancienne invalident une commande programmée', async () => {
+  for(const invalidate of [
+    (co,s)=>co.setAtcLat({...s,initialClearanceAudio:null}),
+    co=>co.setAtcLat(null),
+    co=>{co.paused=true;},
+    co=>{co.atcLatRecu=Date.now()-5000;},
+    co=>{co.phase='TAKEOFF';},
+    (co,s)=>co.setAtcLat({...s,phase:'takeoff'}),
+    co=>{co.state.onGround=undefined;},
+    co=>co.cancelFlight(),
+  ]) {
+    let q,writes=0;
+    const co=new Copilot({profile,settings:{auto:{baro:false}},aircraft:{squawkIs:()=>true,setFcuAltitude:async()=>{writes++;return true;}}});
+    co.state={onGround:true,alt:360};co.phase='PARKED';co.view.fcuAlt=35000;
+    co.ask=(id,_en,_fr,options)=>{if(id.startsWith('atc-alt-initial'))q=options;};
+    const s={app:'ATC',phase:'cleared',clearedFt:7000,depQnh:1019,squawk:'1234',
+      initialClearanceAudio:{id:'valid-text',status:'complete',mode:'text',at:Date.now(),depQnh:1019,clearedFt:7000}};
+    co.setAtcLat(s); assert.ok(q && q.valid());
+    invalidate(co,s);assert.equal(q.valid(),false);
+    await q.onYes(); assert.equal(writes,0);
+    co.cancelFlight();
+  }
+});

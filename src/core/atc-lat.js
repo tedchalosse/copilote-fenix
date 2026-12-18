@@ -34,6 +34,8 @@ class AtcLat extends EventEmitter {
     this.connected = false;
     this.state = null;
     this.timer = null;
+    this.generation = 0;
+    this.polling = false;
   }
 
   start() {
@@ -42,17 +44,23 @@ class AtcLat extends EventEmitter {
     this.poll();
   }
 
-  stop() { clearInterval(this.timer); this.timer = null; }
+  stop() { clearInterval(this.timer); this.timer = null; this.generation++; this.polling = false; }
 
   async poll() {
+    if (this.polling) return;
+    this.polling = true;
+    const generation = this.generation;
     try {
       const r = await call('GET', '/copilote/etat');
+      if (generation !== this.generation) return;
       if (r.code !== 200 || r.json.app !== 'ATC') throw new Error('réponse inattendue');
       this.setConnected(true);
       this.state = r.json;
       this.emit('state', r.json);
     } catch (e) {
-      this.setConnected(false);
+      if (generation === this.generation) this.setConnected(false);
+    } finally {
+      if (generation === this.generation) this.polling = false;
     }
   }
 
