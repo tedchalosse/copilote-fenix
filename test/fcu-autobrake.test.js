@@ -88,3 +88,83 @@ test('After Start : aucun appel « MAX confirmé » quand le voyant ne répond p
   assert.ok(bubbles.some(m=>m.includes('Vérifie l’autobrake MAX')));
   assert.ok(bubbles.every(m=>!m.includes('MAX confirmé')));
 });
+
+test('FCU : tous les crans sont unitaires, même du plancher au plafond', async () => {
+  const {ac,demo}=rig();
+  const c=profile.controls.fcuAltitude;
+  demo.lv[c.display]=100;
+  const write=demo.write.bind(demo);
+  const clicks=[];
+  demo.write=(name,value)=>{
+    if(name===c.encoder) clicks.push(value-demo.lv[name]);
+    write(name,value);
+  };
+  assert.equal(await ac.setFcuAltitude(49000),true);
+  assert.equal(demo.lv[c.display],49000);
+  assert.equal(clicks.length,57);
+  assert.ok(clicks.every(click=>click===1));
+});
+
+test('clairance FL340 : saut 32000 → 42000, alerte explicite sans autre geste', async () => {
+  const {ac,demo}=rig();
+  const c=profile.controls.fcuAltitude;
+  demo.lv[c.display]=15000;
+  const write=demo.write.bind(demo);
+  const clicks=[];
+  demo.write=(name,value)=>{
+    if(name===c.encoder) {
+      clicks.push(value-demo.lv[name]);
+      if(demo.lv[c.display]===32000) {
+        demo.lv[name]=value; demo.lv[c.display]=42000;
+        return;
+      }
+    }
+    write(name,value);
+  };
+  let answer;
+  const co=new Copilot({profile,aircraft:ac});
+  const st={clearedFt:34000};
+  co.phase='CLIMB'; co.state={onGround:false,alt:16000}; co.atcLat=st;
+  co.view.fcuAlt=15000;
+  co.ask=(_id,_en,_fr,q)=>{answer=q.onYes;};
+  const bubbles=[];
+  co.on('bubble',b=>bubbles.push(b));
+  ac.pullAltitude=()=>assert.fail('pas de traction après un saut');
+  ac.pushAltitude=()=>assert.fail('pas de poussée après un saut');
+  co._atcLatLogic(null,st);
+  await answer();
+  assert.equal(demo.lv[c.display],42000);
+  assert.deepEqual(clicks,Array(18).fill(1));
+  assert.equal(bubbles.length,1);
+  assert.equal(bubbles[0].kind,'warn');
+  assert.match(bubbles[0].fr,/42\s000 ft.*34\s000 ft.*à la main/);
+});
+
+test('FCU : affichage plausible sans confirmation du compteur, aucun autre cran', async () => {
+  const {ac,demo}=rig();
+  const c=profile.controls.fcuAltitude;
+  demo.lv[c.display]=32000;
+  let writes=0;
+  const write=demo.write.bind(demo);
+  demo.write=(name,value)=>{
+    if(name!==c.encoder) return write(name,value);
+    writes++;
+    demo.lv[c.display]=33000; // le compteur n’a pas confirmé le cran
+  };
+  assert.equal(await ac.setFcuAltitude(34000),false);
+  assert.equal(writes,1);
+});
+
+test('FCU : consigne remplacée au premier cran, pas de cran ni d’alerte pour l’ancienne', async () => {
+  const {ac,demo}=rig();
+  const c=profile.controls.fcuAltitude;
+  demo.lv[c.display]=32000;
+  let valid=true, writes=0;
+  const write=demo.write.bind(demo);
+  demo.write=(name,value)=>{
+    write(name,value);
+    if(name===c.encoder) { writes++; valid=false; }
+  };
+  assert.equal(await ac.setFcuAltitude(34000,()=>valid,()=>assert.fail('ancienne consigne')),false);
+  assert.equal(writes,1);
+});

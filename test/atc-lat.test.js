@@ -138,7 +138,7 @@ test('FCU : en partant de 100 ft accepte le premier millier puis affiche 7000', 
     if (name === 'E_FCU_ALTITUDE') seen.push(demo.lv.N_FCU_ALTITUDE);
   };
   assert.equal(await ac.setFcuAltitude(7000), true);
-  assert.deepEqual(seen, [1000, 5000, 7000]);
+  assert.deepEqual(seen, [1000, 2000, 3000, 4000, 5000, 6000, 7000]);
 });
 
 test('QNH ATC : aucune écriture à 0 hPa puis réglage à 1019 quand le Fenix est prêt', async () => {

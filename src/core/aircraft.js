@@ -204,69 +204,84 @@ class Aircraft {
     return Number.isInteger(n) && n >= 100 && n <= 49000 ? n : null;
   }
 
-  async setFcuAltitude(feet, valid = () => true) {
+  async setFcuAltitude(feet, valid = () => true, onMismatch = () => {}) {
     if (!Number.isInteger(feet) || feet < 100 || feet > 49000 || feet % 100 !== 0 || this._fcuBusy || !valid()) return false;
     this._fcuBusy = true;
     try {
       const c = this.ctl('fcuAltitude');
-      const readShown = () => this.read(c.display);
-      let shown = await readShown();
-      let previousScale;
-      let first = true;
-      // Bursts are bounded and the display must match before the next write.
-      for (let attempt = 0; attempt < 30; attempt++) {
-        if (!valid()) return false;
+      const deadline = Date.now() + 45000;
+      const active = () => {
+        const now = Date.now(), t = this.sim?.state?.t;
+        return valid() && now < deadline && (this.demo || (Number.isFinite(t) && now - t <= 1500));
+      };
+      const mismatch = (shown) => {
+        if (shown !== null && shown !== feet && valid()) onMismatch(shown);
+        return false;
+      };
+      const turn = async (shown, step, scale, click, previousEncoder) => {
+        const base = await this.read(c.encoder);
+        if (!Number.isInteger(base) || (previousEncoder !== null && base !== previousEncoder) ||
+            (await this.read(c.scale)) !== scale) return {};
+        const before = await this.fcuAltitudeShown();
+        if (before !== shown) return { observed: before };
+        if (!active() || !(await this.writeCounter(c.encoder, base + click))) return {};
+        const expected = shown + click * step;
+        // En mode 1 000, un seul cran peut aussi rejoindre le millier voisin.
+        const boundary = (click > 0 ? Math.ceil(shown / step) : Math.floor(shown / step)) * step;
+        let observed = null;
+        for (let poll = 0; poll < 6 && active(); poll++) {
+          if (!this.demo) await wait(250);
+          if (!active()) return {};
+          observed = await this.fcuAltitudeShown();
+          if (observed === null || observed === shown) continue;
+          if (observed !== expected && (step !== 1000 || shown % 1000 === 0 || observed !== boundary)) break;
+          const encoder = await this.read(c.encoder);
+          if (encoder === base + click) return { observed, encoder };
+          if (encoder !== base && Number.isInteger(encoder)) break;
+        }
+        this.log(`FCU (${step} ft) : départ ${shown}, affiché ${observed}, attendu ${expected}, cible ${feet} ; cran non confirmé.`);
+        return { observed, stuckEncoder: observed === shown && await this.read(c.encoder) === base + click ? base + click : null };
+      };
+
+      let shown = await this.fcuAltitudeShown();
+      let previousScale, previousEncoder = null;
+      // Jusqu'à 48 crans de 1 000 ft et neuf crans fins peuvent être nécessaires.
+      for (let attempt = 0; attempt < 60 && active() && shown !== null; attempt++) {
         if (shown === feet) return true;
-        if (!Number.isInteger(shown) || shown < 100 || shown > 49000) return false;
         const remaining = feet - shown;
         const step = Math.abs(remaining) >= 1000 ? 1000 : 100;
         const scale = step === 1000 ? c.scale1000 : c.scale100;
         if (scale !== previousScale) {
-          if (!valid() || !(await this.write(c.scale, scale))) return false;
-          if (!this.demo) await wait(350);
-          if ((await this.read(c.scale)) !== scale || (await readShown()) !== shown) return false;
-          previousScale = scale;
-          first = true;
-        }
-        const unaligned = step === 1000 && shown % 1000 !== 0;
-        const clicks = Math.sign(remaining) * Math.min(first || unaligned ? 1 : 4, Math.floor(Math.abs(remaining) / step));
-        first = false;
-        if ((await readShown()) !== shown) return false;
-        const base = await this.read(c.encoder);
-        if (!clicks || !Number.isFinite(base) || !valid() || !(await this.writeCounter(c.encoder, base + clicks))) return false;
-        let next;
-        for (let poll = 0; poll < 6; poll++) {
-          if (!this.demo) await wait(250);
-          next = await readShown();
-          if (next !== shown) break;
-        }
-        const expected = shown + clicks * step;
-        // En mode 1000, le Fenix peut d'abord rejoindre le millier suivant
-        // au lieu d'ajouter exactement 1000 ft (par ex. 100 → 1000).
-        const boundary = unaligned ? (clicks > 0 ? Math.ceil(shown / step) : Math.floor(shown / step)) * step : expected;
-        this.log(`FCU (${step} ft) : départ ${shown}, affiché ${next}, attendu ${expected}${boundary !== expected ? ' ou ' + boundary : ''}, cible ${feet}`);
-        if (attempt === 0 && step === 1000 && shown === 100 && next === 100 && clicks === 1) {
-          this.log('FCU : 100 ft inchangés ; essai unique d’un cran de 100 ft.');
-          if (!valid() || (await readShown()) !== 100 || !valid() || !(await this.write(c.scale,c.scale100))) return false;
-          if (!this.demo) await wait(350);
-          if (!valid() || (await this.read(c.scale)) !== c.scale100 || (await readShown()) !== 100) return false;
-          const fineBase = await this.read(c.encoder);
-          if (!Number.isFinite(fineBase) || !valid() || !(await this.writeCounter(c.encoder,fineBase+1))) return false;
-          let fine = 100;
-          for(let poll=0;poll<6 && fine===100;poll++) {
-            if (!this.demo) await wait(250);
-            if (!valid()) return false;
-            fine = await readShown();
+          if ((await this.read(c.scale)) !== scale) {
+            if (!active() || !(await this.write(c.scale, scale))) return false;
+            if (!this.demo) await wait(350);
           }
-          this.log('FCU (secours 100 ft) : affiché '+fine+', attendu 200, cible '+feet);
-          if (fine !== 200 || !valid()) return false;
-          shown = fine; previousScale = c.scale100; first = true;
+          previousScale = scale;
+        }
+        const next = await turn(shown, step, scale, Math.sign(remaining), previousEncoder);
+        if (!valid()) return false;
+        if (next.encoder === undefined) {
+          const coarseEncoder = next.stuckEncoder;
+          if (attempt !== 0 || step !== 1000 || shown !== 100 || !Number.isInteger(coarseEncoder))
+            return mismatch(next.observed ?? null);
+
+          // Préserve le secours Test.16 : un seul cran de 100 ft à partir de 100.
+          if ((await this.read(c.encoder)) !== coarseEncoder || (await this.fcuAltitudeShown()) !== 100 ||
+              !active() || !(await this.write(c.scale, c.scale100))) return false;
+          if (!this.demo) await wait(350);
+          const fine = await turn(100, 100, c.scale100, 1, coarseEncoder);
+          if (!valid()) return false;
+          if (fine.encoder === undefined || fine.observed !== 200) return mismatch(fine.observed ?? null);
+          previousScale = c.scale100;
+          previousEncoder = fine.encoder;
+          shown = 200;
           continue;
         }
-        if (next !== expected && (boundary < 100 || next !== boundary)) return false;
-        shown = next;
+        shown = next.observed;
+        previousEncoder = next.encoder;
+        if (shown === feet) return active();
       }
-      return shown === feet;
+      return mismatch(shown);
     } finally {
       this._fcuBusy = false;
     }

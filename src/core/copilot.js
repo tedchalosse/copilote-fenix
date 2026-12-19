@@ -160,7 +160,21 @@ class Copilot extends EventEmitter {
   // Durée estimée d'un message du contrôleur (voix Azure : environ 14 caractères par seconde).
   static speechMs(text) { return 1000 + String(text || '').length * 70; }
 
-  fcuManual(ft) {
+  async setFcuOrWarn(ft, valid = () => true) {
+    let mismatch = null;
+    const ok = await this.ac.setFcuAltitude(ft, valid, shown => { mismatch = shown; });
+    if (!valid()) return false;
+    if (ok) return true;
+    this.fcuManual(ft, mismatch);
+    return false;
+  }
+
+  fcuManual(ft, shown = null) {
+    if (shown !== null) {
+      this.warn(`FCU shows ${spellDigits(shown)} feet. Set ${spellDigits(ft)} feet manually.`,
+        `Le FCU affiche ${shown.toLocaleString('fr-FR')} ft. Règle ${ft.toLocaleString('fr-FR')} ft à la main.`);
+      return;
+    }
     this.say(`Unable to set altitude. Set ${spellDigits(ft)} feet manually on the FCU.`, `Affiche ${ft} ft à la main au FCU : je n’ai pas pu confirmer le réglage.`);
   }
 
@@ -201,10 +215,7 @@ class Copilot extends EventEmitter {
               if (!valid()) return;
               this.atcInitialAltitude = initial.id;
               this.atcHandledFt = ft;
-              const ok = await this.ac.setFcuAltitude(ft, valid);
-              if (!valid()) return;
-              if (ok) this.say(`${lvl} set`, `${fr} affiché au FCU`);
-              else this.fcuManual(ft);
+              if (await this.setFcuOrWarn(ft, valid)) this.say(`${lvl} set`, `${fr} affiché au FCU`);
             },
           });
         } else if (down) {
@@ -216,9 +227,7 @@ class Copilot extends EventEmitter {
             auto: a.atcAltitude !== false, valid,
             onYes: async () => {
               if (!valid()) return;
-              const ok = await this.ac.setFcuAltitude(ft, valid);
-              if (!valid()) return;
-              if (!ok) return this.fcuManual(ft);
+              if (!(await this.setFcuOrWarn(ft, valid)) || !valid()) return;
               if (this.phase === 'APPROACH') {
                 return this.say(`${lvl} set`, `${fr} affiché au FCU, sans changer le mode d’approche.`);
               }
@@ -238,9 +247,7 @@ class Copilot extends EventEmitter {
           this.ask('atc-alt-' + ft, `${up ? 'Climb' : 'Descend'} ${lvl}, set?`, `Le contrôle nous autorise ${fr}. Je l'affiche et j'engage la ${up ? 'montée' : 'descente'} ?`, {
             auto: a.atcAltitude !== false, valid,
             onYes: async () => {
-              const ok = await this.ac.setFcuAltitude(ft, valid);
-              if (!valid()) return;
-              if (!ok) return this.fcuManual(ft);
+              if (!(await this.setFcuOrWarn(ft, valid)) || !valid()) return;
               const engaged = await this.ac.pullAltitude();
               if (!engaged) return this.warn('Check the FCU vertical mode', 'Altitude affichée, vérifie le mode vertical du FCU');
               this.say(`${lvl} set`, `${fr} affiché, ${up ? 'montée' : 'descente'} engagée`);
@@ -902,8 +909,9 @@ class Copilot extends EventEmitter {
         const nm = info.sc.nm !== null ? `${info.sc.nm} miles` : `${Math.max(1, Math.round(info.sc.mins))} minutes`;
         this.say(`Step climb in ${nm}, ${flText(fl)}`, `Palier vers le FL${Math.round(fl / 100)} dans ${nm.replace('miles', 'NM')}`);
         const doClimb = async () => {
-          const ok = await this.ac.setFcuAltitude(fl);
-          if (!ok) return this.fcuManual(fl);
+          const flight = this.flight;
+          const valid = () => this.flight === flight && !this.paused && this.state?.onGround === false && this.atc === atc;
+          if (!(await this.setFcuOrWarn(fl, valid)) || !valid()) return;
           const engaged = await this.ac.pullAltitude();
           if (!engaged) return this.warn('Check the FCU vertical mode', 'Altitude affichée, vérifie le mode vertical du FCU');
           this.say(`${flText(fl)} set, climbing`, `FL${Math.round(fl / 100)} affiché, montée engagée`);
