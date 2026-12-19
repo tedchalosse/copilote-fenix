@@ -212,7 +212,7 @@ class Aircraft {
       const deadline = Date.now() + 45000;
       const active = () => {
         const now = Date.now(), t = this.sim?.state?.t;
-        return valid() && now < deadline && (this.demo || (Number.isFinite(t) && now - t <= 1500));
+        return valid() && now < deadline && (Boolean(this.demo) || (Number.isFinite(t) && now - t <= 1500));
       };
       const mismatch = (shown) => {
         if (shown !== null && shown !== feet && valid()) onMismatch(shown);
