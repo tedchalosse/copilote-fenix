@@ -160,6 +160,16 @@ class Copilot extends EventEmitter {
   // Durée estimée d'un message du contrôleur (voix Azure : environ 14 caractères par seconde).
   static speechMs(text) { return 1000 + String(text || '').length * 70; }
 
+  fcuManual(ft) {
+    this.say(`Unable to set altitude. Set ${spellDigits(ft)} feet manually on the FCU.`, `Affiche ${ft} ft à la main au FCU : je n’ai pas pu confirmer le réglage.`);
+  }
+
+  async confirmAutobrake(mode, valid) {
+    const ok = await this.ac.setAutobrake(mode, valid);
+    if (!ok && (!valid || valid())) this.warn('Check autobrake '+mode, 'Vérifie l’autobrake '+mode+' : voyant non confirmé.');
+    return ok;
+  }
+
   _atcLatLogic(prev, st) {
     const a = this.settings.auto;
     // message du contrôle : on l'affiche, et on attend qu'il ait fini de parler avant d'agir
@@ -193,7 +203,8 @@ class Copilot extends EventEmitter {
               this.atcHandledFt = ft;
               const ok = await this.ac.setFcuAltitude(ft, valid);
               if (!valid()) return;
-              this.say(ok ? `${lvl} set` : 'Unable to set altitude, check FCU', ok ? `${fr} affiché au FCU` : 'Je n\'ai pas pu afficher l\'altitude : vérifie le FCU');
+              if (ok) this.say(`${lvl} set`, `${fr} affiché au FCU`);
+              else this.fcuManual(ft);
             },
           });
         } else if (down) {
@@ -205,9 +216,9 @@ class Copilot extends EventEmitter {
             auto: a.atcAltitude !== false, valid,
             onYes: async () => {
               if (!valid()) return;
-              const ok = await this.ac.setFcuAltitude(ft);
+              const ok = await this.ac.setFcuAltitude(ft, valid);
               if (!valid()) return;
-              if (!ok) return this.say('Unable to set altitude, check FCU', 'Je n’ai pas pu afficher le niveau : vérifie le FCU.');
+              if (!ok) return this.fcuManual(ft);
               if (this.phase === 'APPROACH') {
                 return this.say(`${lvl} set`, `${fr} affiché au FCU, sans changer le mode d’approche.`);
               }
@@ -220,13 +231,19 @@ class Copilot extends EventEmitter {
           });
         } else {
           const up = ft > (this.state.alt || 0);
+          const flight = this.flight;
+          const plan = clearancePlanKey(st);
+          const valid = () => this.flight === flight && !this.paused && this.state?.onGround === false &&
+            this.atcLat && Number(this.atcLat.clearedFt) === ft && clearancePlanKey(this.atcLat) === plan;
           this.ask('atc-alt-' + ft, `${up ? 'Climb' : 'Descend'} ${lvl}, set?`, `Le contrôle nous autorise ${fr}. Je l'affiche et j'engage la ${up ? 'montée' : 'descente'} ?`, {
-            auto: a.atcAltitude !== false, valid: () => this.atcLat && Number(this.atcLat.clearedFt) === ft,
+            auto: a.atcAltitude !== false, valid,
             onYes: async () => {
-              const ok = await this.ac.setFcuAltitude(ft);
-              const engaged = ok && await this.ac.pullAltitude();
-              if (ok && !engaged) return this.warn('Check the FCU vertical mode', 'Altitude affichée, vérifie le mode vertical du FCU');
-              this.say(ok ? `${lvl} set` : 'Unable to set altitude, check FCU', ok ? `${fr} affiché, ${up ? 'montée' : 'descente'} engagée` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
+              const ok = await this.ac.setFcuAltitude(ft, valid);
+              if (!valid()) return;
+              if (!ok) return this.fcuManual(ft);
+              const engaged = await this.ac.pullAltitude();
+              if (!engaged) return this.warn('Check the FCU vertical mode', 'Altitude affichée, vérifie le mode vertical du FCU');
+              this.say(`${lvl} set`, `${fr} affiché, ${up ? 'montée' : 'descente'} engagée`);
             },
           });
         }
@@ -886,9 +903,10 @@ class Copilot extends EventEmitter {
         this.say(`Step climb in ${nm}, ${flText(fl)}`, `Palier vers le FL${Math.round(fl / 100)} dans ${nm.replace('miles', 'NM')}`);
         const doClimb = async () => {
           const ok = await this.ac.setFcuAltitude(fl);
-          const engaged = ok && await this.ac.pullAltitude();
-          if (ok && !engaged) return this.warn('Check the FCU vertical mode', 'Altitude affichée, vérifie le mode vertical du FCU');
-          this.say(ok ? `${flText(fl)} set, climbing` : 'Unable to set altitude, check FCU', ok ? `FL${Math.round(fl / 100)} affiché, montée engagée` : 'Je n\'ai pas pu afficher le niveau : vérifie le FCU');
+          if (!ok) return this.fcuManual(fl);
+          const engaged = await this.ac.pullAltitude();
+          if (!engaged) return this.warn('Check the FCU vertical mode', 'Altitude affichée, vérifie le mode vertical du FCU');
+          this.say(`${flText(fl)} set, climbing`, `FL${Math.round(fl / 100)} affiché, montée engagée`);
         };
         if (atc === 'atclat') {
           // La liaison ATC applique le niveau après réception de la clairance.
@@ -1178,13 +1196,14 @@ class Copilot extends EventEmitter {
     if (!this.view.seatbelts) await this.ac.set('seatbelts', 'on');
     this.log('Après démarrage : volets inchangés, configuration PERF de ce vol à sélectionner par le pilote.');
     await this.ac.set('spoilers', 'armed');
-    await this.ac.pulse('autobrakeMax');
+    const flight = this.flight;
+    const ab = await this.confirmAutobrake('MAX', () => this.flight === flight && !this.paused && this.state?.onGround === true);
     if (this.state && this.state.enginesRunning === 2 && this.view.apuMaster) {
       await this.ac.set('apuBleed', 'off');
       await wait(1500);
       await this.ac.set('apuMaster', 'off');
     }
-    this.say('Ground spoilers armed, autobrake max. Set takeoff flaps after performance.', 'Spoilers armés, autobrake MAX. Volets inchangés : après ta PERF, sélectionne-les ou donne-moi la position voulue.');
+    this.say(`Ground spoilers armed${ab ? ', autobrake max confirmed' : ''}. Set takeoff flaps after performance.`, `Spoilers armés${ab ? ', autobrake MAX confirmé' : ''}. Volets inchangés : après ta PERF, sélectionne-les ou donne-moi la position voulue.`);
   }
 
   lineupLightsReady(mode, flight) {
@@ -1308,9 +1327,9 @@ class Copilot extends EventEmitter {
         await wait(1500);
         if (this.settings.auto.spoilers) await this.ac.set('spoilers', 'armed');
         const ab = this.settings.autobrakeLanding;
-        if (ab && ab !== 'OFF') await this.ac.pulse(ab === 'MED' ? 'autobrakeMed' : ab === 'MAX' ? 'autobrakeMax' : 'autobrakeLo');
+        const armed = ab && ab !== 'OFF' ? await this.confirmAutobrake(ab) : false;
         if (this.settings.auto.lights) { await this.ac.set('noseLight', 'takeoff'); await this.ac.set('rwyTurnoff', 'on'); }
-        this.say(`Ground spoilers armed${ab && ab !== 'OFF' ? `, autobrake ${ab === 'LO' ? 'low' : ab === 'MED' ? 'medium' : 'max'}` : ''}`, `Spoilers armés${ab && ab !== 'OFF' ? `, autobrake ${ab}` : ''}`);
+        this.say(`Ground spoilers armed${armed ? `, autobrake ${ab === 'LO' ? 'low' : ab === 'MED' ? 'medium' : 'max'}` : ''}`, `Spoilers armés${armed ? `, autobrake ${ab} confirmé` : ''}`);
       }
       return;
     }
@@ -1334,9 +1353,9 @@ class Copilot extends EventEmitter {
     }
     if (c === 'apu start') { await this.ac.set('apuMaster', 'on'); await wait(3000); await this.ac.pulse('apuStart'); return this.say('APU starting', 'APU en démarrage'); }
     if (c === 'apu off') { await this.ac.set('apuBleed', 'off'); await wait(1500); await this.ac.set('apuMaster', 'off'); return this.say('APU off', 'APU coupé'); }
-    if (c === 'autobrake low' || c === 'autobrake lo') { await this.ac.pulse('autobrakeLo'); return this.say('Autobrake low', 'Autobrake LO'); }
-    if (c === 'autobrake medium' || c === 'autobrake med') { await this.ac.pulse('autobrakeMed'); return this.say('Autobrake medium', 'Autobrake MED'); }
-    if (c === 'autobrake max') { await this.ac.pulse('autobrakeMax'); return this.say('Autobrake max', 'Autobrake MAX'); }
+    if (c === 'autobrake low' || c === 'autobrake lo') { if (await this.confirmAutobrake('LO')) return this.say('Autobrake low', 'Autobrake LO confirmé'); return; }
+    if (c === 'autobrake medium' || c === 'autobrake med') { if (await this.confirmAutobrake('MED')) return this.say('Autobrake medium', 'Autobrake MED confirmé'); return; }
+    if (c === 'autobrake max') { if (await this.confirmAutobrake('MAX')) return this.say('Autobrake max', 'Autobrake MAX confirmé'); return; }
     if (c === 'activate approach phase' || c === 'approach phase') return this.activateApproachPhase();
     if (c === 'check perf appr' || c === 'check approach performance' || c === 'check perf') return this.checkPerfAppr();
     if (c === 'taxi clearance received') return this.departureTaxiLights(true);

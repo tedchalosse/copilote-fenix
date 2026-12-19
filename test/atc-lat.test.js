@@ -119,7 +119,7 @@ test('clairance Fenix : échec du réglage interdit une confirmation vocale ou u
   ctx.say = en => called.push(en);
   ctx._atcLatLogic(null, st);
   await answer();
-  assert.deepEqual(called, ['Unable to set altitude, check FCU']);
+  assert.deepEqual(called, ['Unable to set altitude. Set seven zero zero zero feet manually on the FCU.']);
 });
 
 test('FCU : en partant de 100 ft accepte le premier millier puis affiche 7000', async () => {

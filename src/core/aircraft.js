@@ -164,6 +164,41 @@ class Aircraft {
     } finally { this._baroBusy = false; }
   }
 
+  // L'appui sur un bouton d'autobrake déjà actif le désarme sur le Fenix.
+  async setAutobrake(mode, valid = () => true) {
+    if (!['LO','MED','MAX'].includes(mode) || this._autobrakeBusy || !valid()) return false;
+    this._autobrakeBusy = true;
+    try {
+      const key = {LO:'autobrakeLo', MED:'autobrakeMed', MAX:'autobrakeMax'}[mode];
+      const button = this.ctl(key).lvar;
+      const readLamp = async () => {
+        if (!this.demo && this.sim?.state && (!Number.isFinite(this.sim.state.t) || Date.now()-this.sim.state.t>1500)) return null;
+        const n = await this.read('I_MIP_AUTOBRAKE_'+mode+'_L');
+        return n === 0 || n === 1 ? n : null;
+      };
+      const before = await readLamp();
+      if (!valid()) return false;
+      if (before === 1) { this.log('Autobrake '+mode+' : déjà actif, aucun appui.'); return true; }
+      if (before !== 0) { this.log('Autobrake '+mode+' : voyant illisible, aucun appui.'); return false; }
+      if (!(await this.write(button,0))) return false;
+      await wait(200);
+      const immediate = await readLamp();
+      if (!valid()) return false;
+      if (immediate === 1) { this.log('Autobrake '+mode+' : activé entre-temps, aucun appui.'); return true; }
+      if (immediate !== 0) { this.log('Autobrake '+mode+' : voyant perdu avant appui.'); return false; }
+      if (!(await this.write(button,1))) { await this.write(button,0); return false; }
+      await wait(200);
+      if (!(await this.write(button,0))) return false;
+      for(let n=0;n<6 && valid();n++) {
+        if(!this.demo) await wait(250);
+        if (!valid()) return false;
+        if(await readLamp() === 1) { this.log('Autobrake '+mode+' : voyant confirmé.'); return true; }
+      }
+      this.log('Autobrake '+mode+' : voyant non confirmé après un seul appui.');
+      return false;
+    } finally { this._autobrakeBusy = false; }
+  }
+
   async fcuAltitudeShown() {
     const n = await this.read(this.ctl('fcuAltitude').display);
     return Number.isInteger(n) && n >= 100 && n <= 49000 ? n : null;
@@ -187,7 +222,7 @@ class Aircraft {
         const step = Math.abs(remaining) >= 1000 ? 1000 : 100;
         const scale = step === 1000 ? c.scale1000 : c.scale100;
         if (scale !== previousScale) {
-          if (!(await this.write(c.scale, scale))) return false;
+          if (!valid() || !(await this.write(c.scale, scale))) return false;
           if (!this.demo) await wait(350);
           if ((await this.read(c.scale)) !== scale || (await readShown()) !== shown) return false;
           previousScale = scale;
@@ -196,6 +231,7 @@ class Aircraft {
         const unaligned = step === 1000 && shown % 1000 !== 0;
         const clicks = Math.sign(remaining) * Math.min(first || unaligned ? 1 : 4, Math.floor(Math.abs(remaining) / step));
         first = false;
+        if ((await readShown()) !== shown) return false;
         const base = await this.read(c.encoder);
         if (!clicks || !Number.isFinite(base) || !valid() || !(await this.writeCounter(c.encoder, base + clicks))) return false;
         let next;
@@ -209,6 +245,24 @@ class Aircraft {
         // au lieu d'ajouter exactement 1000 ft (par ex. 100 → 1000).
         const boundary = unaligned ? (clicks > 0 ? Math.ceil(shown / step) : Math.floor(shown / step)) * step : expected;
         this.log(`FCU (${step} ft) : départ ${shown}, affiché ${next}, attendu ${expected}${boundary !== expected ? ' ou ' + boundary : ''}, cible ${feet}`);
+        if (attempt === 0 && step === 1000 && shown === 100 && next === 100 && clicks === 1) {
+          this.log('FCU : 100 ft inchangés ; essai unique d’un cran de 100 ft.');
+          if (!valid() || (await readShown()) !== 100 || !valid() || !(await this.write(c.scale,c.scale100))) return false;
+          if (!this.demo) await wait(350);
+          if (!valid() || (await this.read(c.scale)) !== c.scale100 || (await readShown()) !== 100) return false;
+          const fineBase = await this.read(c.encoder);
+          if (!Number.isFinite(fineBase) || !valid() || !(await this.writeCounter(c.encoder,fineBase+1))) return false;
+          let fine = 100;
+          for(let poll=0;poll<6 && fine===100;poll++) {
+            if (!this.demo) await wait(250);
+            if (!valid()) return false;
+            fine = await readShown();
+          }
+          this.log('FCU (secours 100 ft) : affiché '+fine+', attendu 200, cible '+feet);
+          if (fine !== 200 || !valid()) return false;
+          shown = fine; previousScale = c.scale100; first = true;
+          continue;
+        }
         if (next !== expected && (boundary < 100 || next !== boundary)) return false;
         shown = next;
       }
