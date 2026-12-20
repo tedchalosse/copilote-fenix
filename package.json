@@ -1,14 +1,14 @@
 {
   "name": "copilote-fenix",
   "productName": "Copilote Fenix",
-  "version": "0.6.0-test.19",
+  "version": "0.6.0-test.20",
   "description": "Copilote virtuel pour le Fenix A320 dans MSFS 2024 (version test)",
   "main": "main.js",
   "author": "Copilote Fenix",
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/mcdu.test.js test/commandes.test.js test/atc-lat.test.js test/voix.test.js test/demo-flight.test.js test/sim.test.js test/takeoff-lights.test.js test/fcu-autobrake.test.js test/apu-taxi.test.js test/autobrake-takeoff.test.js",
+    "test": "node --test test/mcdu.test.js test/commandes.test.js test/atc-lat.test.js test/voix.test.js test/demo-flight.test.js test/sim.test.js test/takeoff-lights.test.js test/fcu-autobrake.test.js test/apu-taxi.test.js test/autobrake-takeoff.test.js test/rotation.test.js",
     "dist": "electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
