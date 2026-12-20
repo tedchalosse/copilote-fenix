@@ -1,0 +1,77 @@
+name: Publier Copilote Fenix Test.21
+on:
+  push:
+    branches: ['publication-fcu-appr-0.6.0-test.21']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/publication-fcu-appr-0.6.0-test.21'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Récupérer la préversion Windows validée
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '15151eb557d13a48c0c8d621b2ff4435d9b679e5'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/publish-fcu-appr-test21.yml'
+          test "$(node -p "require('./package.json').version")" = '0.6.0-test.21'
+          gh api repos/tedchalosse/copilote-fenix/actions/runs/50645100807 | jq -e '.conclusion=="success" and .head_sha=="15151eb557d13a48c0c8d621b2ff4435d9b679e5"'
+          gh api repos/tedchalosse/copilote-fenix/actions/artifacts/17373358480 | jq -e '.expired==false and .name=="Copilote-FCU-APPR-0.6.0-test.21" and .workflow_run.id==50645100807 and .workflow_run.head_sha=="15151eb557d13a48c0c8d621b2ff4435d9b679e5"'
+          curl --retry 3 --fail --location --silent --show-error -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/tedchalosse/copilote-fenix/actions/artifacts/17373358480/zip" -o atc-windows.zip
+          echo '1b65c1eaba9cb5ea9b9d3ec799c91e05c3373ed32293cbb6324b05832b02b138  atc-windows.zip' | sha256sum --check
+          unzip -Z -1 atc-windows.zip > entries.txt
+          mkdir dist
+          for name in Copilote-Fenix-Setup-0.6.0-test.21.exe Copilote-Fenix-Setup-0.6.0-test.21.exe.blockmap; do
+            test "$(grep -Fxc "$name" entries.txt)" -eq 1
+            unzip -p atc-windows.zip "$name" > "dist/$name"
+          done
+          manifest=latest.yml
+          if grep -Fxq test.yml entries.txt; then manifest=test.yml; fi
+          test "$(grep -Fxc "$manifest" entries.txt)" -eq 1
+          unzip -p atc-windows.zip "$manifest" > dist/test.yml
+      - name: Vérifier installateur, blockmap et manifeste Test
+        run: |
+          set -euo pipefail
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          node <<'NODE'
+          const fs=require('node:fs'), crypto=require('node:crypto'), assert=require('node:assert/strict');
+          const file='Copilote-Fenix-Setup-0.6.0-test.21.exe';
+          const exe=fs.readFileSync('dist/'+file);
+          assert.equal(exe.subarray(0,2).toString(),'MZ');
+          const manifest=fs.readFileSync('dist/test.yml','utf8').replace(/\r/g,'').split('\n').map(l=>l.trim());
+          const hash=crypto.createHash('sha512').update(exe).digest('base64');
+          for(const line of ['version: 0.6.0-test.21','path: '+file,'- url: '+file,'sha512: '+hash,'size: '+exe.length])
+            assert.ok(manifest.includes(line),'Entrée manquante : '+line);
+          const map=JSON.parse(require('node:zlib').gunzipSync(fs.readFileSync('dist/'+file+'.blockmap')));
+          assert.equal(map.version,'2');
+          assert.equal(map.files[0].sizes.reduce((sum,n)=>sum+n,0),exe.length);
+          NODE
+      - name: Publier uniquement en Test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          V=0.6.0-test.21
+          cat > notes.md <<'NOTES'
+          - Armement APPR du FCU après clairance ILS ATC LAT et preuves concordantes de capture LOC sur plusieurs échantillons frais. Demande au pilote, délai réglable (10 s par défaut), armement automatique sans réponse si autorisé et conditions toujours valides.
+          - Annulation si preuve perdue, un seul appui et relâchement du compteur, voyant APPR contrôlé. Pas d’appui si télémétrie non confirmée. Distinct de la phase APPR MCDU.
+          - Inclut Test.20. Tests Windows et installateur vérifiés ; essai dans le Fenix nécessaire. Stable inchangée.
+          NOTES
+          stable_before="$(gh api repos/tedchalosse/copilote-fenix/releases/latest --jq .id || true)"
+          if ! gh release view "v$V" >/dev/null 2>&1; then
+            gh release create "v$V" --draft --prerelease --latest=false --target '15151eb557d13a48c0c8d621b2ff4435d9b679e5' --title "Copilote Fenix $V (test)" --notes-file notes.md "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/test.yml
+            gh release edit "v$V" --draft=false --prerelease --latest=false
+          fi
+          test "$(gh api repos/tedchalosse/copilote-fenix/git/ref/tags/v$V --jq .object.sha)" = '15151eb557d13a48c0c8d621b2ff4435d9b679e5'
+          test "$(gh api repos/tedchalosse/copilote-fenix/releases/latest --jq .id || true)" = "$stable_before"
+          gh release view "v$V" --json isDraft,isPrerelease,assets | jq -e '.isDraft==false and .isPrerelease==true and ([.assets[].name]|sort)==["Copilote-Fenix-Setup-0.6.0-test.21.exe","Copilote-Fenix-Setup-0.6.0-test.21.exe.blockmap","test.yml"]'
