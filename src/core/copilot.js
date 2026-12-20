@@ -40,6 +40,13 @@ const FLAP_WORDS = { '0': 'zero', '1': 'one', '2': 'two', '3': 'three', FULL: 'f
 const DIGITS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 const spellDigits = (n) => String(n).split('').map((d) => DIGITS[Number(d)] || d).join(' ');
 const clearancePlanKey = (st) => JSON.stringify(st?.plan || null);
+const rotationPlan = st => {
+  const p=st?.plan;
+  if(!p?.callsign||!p.origin||!p.dest)return null;
+  return {key:clearancePlanKey(st),origin:p.origin,dest:p.dest,callsign:p.callsign};
+};
+const ROTATION_DEPARTURE = new Set(['gate','cleared','push','taxi','holding']);
+const ROTATION_ARRIVAL = new Set(['DESCENT','APPROACH','LANDING','TAXI_IN','PARKED']);
 const flText = (ft) => `flight level ${spellDigits(Math.round(ft / 100))}`;
 
 function mergeSettings(base, over) {
@@ -105,10 +112,26 @@ class Copilot extends EventEmitter {
     const prev = this.atcLat;
     this.atcLat = st || null;
     this.atcLatRecu = st ? Date.now() : 0;
-    const planChanged = !!st && !!prev && clearancePlanKey(st) !== clearancePlanKey(prev);
+    // Garder le dernier OFP réel même lorsque la liaison ATC est interrompue.
+    const nextPlan=rotationPlan(st), lastPlan=this.lastRotationPlan;
+    const changedPlan=!!nextPlan&&!!lastPlan&&nextPlan.key!==lastPlan.key;
+    if(changedPlan) {
+      this.rotationCandidate=lastPlan.dest===nextPlan.origin&&ROTATION_DEPARTURE.has(st.phase)&&
+        ROTATION_ARRIVAL.has(this.phase) ? {key:nextPlan.key,from:lastPlan.callsign,to:nextPlan.callsign} : null;
+      this.rotationStopped=null;
+      if(this.rotationCandidate && this.state?.onGround===true) {
+        // Une ancienne question d'arrivée ne doit pas s'exécuter sur le nouvel OFP.
+        clearTimeout(this.timers.pending);clearTimeout(this.timers.next);
+        this.queue=[];
+        if(this.pending){this.pending=null;this.emit('pending',null);}
+      }
+    }
+    if(nextPlan)this.lastRotationPlan=nextPlan;
+    const planChanged = changedPlan || (!!st && !!prev && clearancePlanKey(st) !== clearancePlanKey(prev));
     if (planChanged) {
       this.atcHandledStep = undefined;
       this.atcHandledFt = undefined;
+      this.atcHandledSquawk = undefined;
       this.mcduInfo.td = null;
     }
     const armed = this.flight.descentArmed;
@@ -123,6 +146,8 @@ class Copilot extends EventEmitter {
         this.info(st ? 'ATC Les Ailes Tricolores relié : je suis les niveaux qu\'il autorise et je fais les demandes de palier.' : 'ATC Les Ailes Tricolores n\'est plus relié.');
       }
     }
+    // Nouveau vol : pas d'action issue du nouvel OFP avant validation de l'arrêt.
+    if(st && this.atc === 'atclat' && this.rotationCandidate?.key===nextPlan?.key && this.rotationCandidate)return;
     if (st && this.atc === 'atclat') {
       this.atcLatDepartureSeen = true;
       delete this.flight.depBaroPending;
@@ -130,6 +155,43 @@ class Copilot extends EventEmitter {
     }
     // rien tant que le simulateur n'est pas chargé et l'avion stable (sinon il agit dans le vide)
     if (st && this.atc === 'atclat' && !this.paused && this.phase) this._atcLatLogic(prev, st);
+  }
+
+  // Réarmement d'une rotation, sans annuler la nouvelle clairance.
+  // Deux plans différents qui s'enchaînent au même aéroport sont requis ;
+  // une reconnexion au même vol ne doit jamais réinitialiser une approche.
+  _maybeStartRotation(s,now=Date.now()) {
+    const r=this.rotationCandidate, st=this.atcLat;
+    if(!r)return false;
+    const ready=this.atc==='atclat' && st && clearancePlanKey(st)===r.key &&
+      ROTATION_DEPARTURE.has(st.phase) && !this.paused && !this.busy &&
+      ROTATION_ARRIVAL.has(this.phase) &&
+      Number.isFinite(this.atcLatRecu) && now-this.atcLatRecu>=0 && now-this.atcLatRecu<=4000 &&
+      s?.onGround===true && Number.isFinite(s.gs) && s.gs>=0 && s.gs<1.5 &&
+      (s.enginesRunning===0 || s.parkBrake===true) && !this._gsxPushing() &&
+      Number.isFinite(s.t) && now-s.t>=0 && now-s.t<=2000;
+    if(!ready){this.rotationStopped=null;return false;}
+    if(!this.rotationStopped||s.t<this.rotationStopped.last||s.t-this.rotationStopped.last>1500) {
+      this.rotationStopped={first:s.t,last:s.t};
+      return false;
+    }
+    this.rotationStopped.last=s.t;
+    if(s.t-this.rotationStopped.first<2000)return false;
+
+    for(const k of Object.keys(this.timers)){clearTimeout(this.timers[k]);clearInterval(this.timers[k]);}
+    this.timers={};this.queue=[];
+    if(this.pending){this.pending=null;this.emit('pending',null);}
+    if(this.checklist){this.checklist=null;this.emit('checklist',null);}
+    this.flight={};this.declined={};this.doneAt={};
+    this.mcduInfo={td:null,sc:null,decel:null,lastScan:0,onFpln:false};
+    this.atcHandledFt=undefined;this.atcHandledSquawk=undefined;this.atcHandledStep=undefined;
+    this.atcInitialAltitude=undefined;this.atcInitialQnh=undefined;this.atcInitialCancelled=undefined;
+    this.apuTaxiCancelledAt=undefined;this.takeoffAutobrakeCancelledAt=undefined;
+    this.autobrakeWatch=null;this.atcLatDepartureSeen=true;
+    this.rotationCandidate=null;this.rotationStopped=null;
+    this._setPhase('PARKED',true);
+    this.info('Nouvelle rotation '+r.from+' → '+r.to+' : procédures de départ réarmées.');
+    return true;
   }
 
   // Un ancien ATC ou une trame incomplète ne vaut pas une fin de lecture.
@@ -507,6 +569,7 @@ class Copilot extends EventEmitter {
     if (!s.onGround) delete this.timers.hold_gnd;
     // temps réellement passé en vol (sert à reconnaître un vrai atterrissage)
     if (!s.onGround && s.agl > 100 && s.ias > 80) this.flight.airMs = (this.flight.airMs || 0) + (this.prev && this.prev.t && s.t ? Math.min(2000, s.t - this.prev.t) : 250) * this.timeScale;
+    this._maybeStartRotation(s);
     this._updatePhase(s);
     this.watchAutobrake(s);
     if (!this.paused && this.flight.descentArmed)
@@ -1626,6 +1689,7 @@ class Copilot extends EventEmitter {
     if (this.checklist) { this.checklist = null; this.emit('checklist', null); }
     this.phase = null;
     this.flight = {};
+    this.rotationCandidate=null;this.rotationStopped=null;
     this.declined = {}; this.doneAt = {};
     this.busy = false;
     this.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
