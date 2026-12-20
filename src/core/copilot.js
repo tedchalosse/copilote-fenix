@@ -515,6 +515,7 @@ class Copilot extends EventEmitter {
     if (this.flight.depBaroPending && !this._requiresDepartureAudio()) this.departureBaro(this.flight.depBaroPending);
     if (!this.paused) this._phaseLogic(s);
     this.maybeLineUpFromAtc();
+    this.maybeTakeoffAutobrake().catch(e => this.log('Autobrake départ : ' + e.message));
     if (!this.paused) this._gsxLogic(prevGsx, this.gsx, s);
     if (this.settings.auto.lights && this.atc === 'atclat' && this.atcLat?.phase === 'taxi' &&
         Date.now() >= (this.atcBusyUntil || 0)) {
@@ -623,13 +624,17 @@ class Copilot extends EventEmitter {
     const a = this.settings.auto;
     if (p === 'TAXI_OUT' && old === 'PARKED') {
       // on garde ce qui concerne le départ (repoussage GSX, QNH du départ, after start flow)
-      const keep = ['taxiLights', 'taxiFlowDone', 'pushSeen', 'pushEnded', 'depBaro', 'depBaroPending', 'beforePushDone', 'apuDepDone', 'apuTaxiOff', 'apuTaxiPermission'];
+      const keep = ['taxiLights', 'taxiFlowDone', 'pushSeen', 'pushEnded', 'depBaro', 'depBaroPending', 'beforePushDone', 'apuDepDone', 'apuTaxiOff', 'apuTaxiPermission', 'takeoffAutobrake'];
       const taxiFlowDone = !!this.flight.taxiFlowDone;
       this.flight = Object.fromEntries(keep.filter((k) => k in this.flight).map((k) => [k, this.flight[k]]));
       this.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
-      if (a.flows && !taxiFlowDone) this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (spoilers, autobrake MAX) ?', { onYes: () => this.flowTaxi() });
+      if (a.flows && !taxiFlowDone) this.ask('taxi-flow', 'After start flow?', this._requiresDepartureAudio() ? 'Je prépare les spoilers pour le roulage ?' : 'Je prépare l\'avion pour le roulage (spoilers, autobrake MAX) ?', { onYes: () => this.flowTaxi() });
     }
     if (p === 'TAKEOFF') {
+      if (this._requiresDepartureAudio() && !this.flight.takeoffAutobrake) {
+        this.flight.takeoffAutobrake = { missed:true };
+        this.log('Autobrake MAX : aucune activation automatique pendant la course.');
+      }
       // Réarmer aussi après un décollage interrompu sans retour au parking.
       for (const key of ['c100', 'cv1', 'cvr']) delete this.flight[key];
       this.flight.takeoffT = Date.now();
@@ -643,7 +648,7 @@ class Copilot extends EventEmitter {
     if (p === 'TAXI_IN' && a.flows && this.flight.realLanding) {
       this.ask('after-landing-flow', 'After landing flow?', 'Je fais la procédure après atterrissage ?', { onYes: () => this.flowAfterLanding() });
     }
-    if (p === 'PARKED') { delete this.flight.taxiLights; this.flight.taxiFlowDone = false; this.flight.beforePushDone = false; this.flight.apuDepDone = false; delete this.flight.apuTaxiOff; delete this.flight.apuTaxiPermission; this.flight.pushSeen = false; this.flight.pushEnded = false; }
+    if (p === 'PARKED') { delete this.flight.taxiLights; this.flight.taxiFlowDone = false; this.flight.beforePushDone = false; this.flight.apuDepDone = false; delete this.flight.apuTaxiOff; delete this.flight.apuTaxiPermission; delete this.flight.takeoffAutobrake; this.flight.pushSeen = false; this.flight.pushEnded = false; }
     if (p === 'PARKED' && old === 'TAXI_IN') this.atcLatDepartureSeen = false;
     if (p === 'PARKED' && old === 'TAXI_IN' && a.flows && this.flight.realLanding) {
       this.ask('shutdown-flow', 'Shutdown flow?', 'Je fais la procédure d\'arrêt (seat belts, beacon, phares) ?', { onYes: () => this.flowShutdown() });
@@ -674,6 +679,10 @@ class Copilot extends EventEmitter {
     const p = this.phase;
 
     if (p === 'TAKEOFF') {
+      if (this._requiresDepartureAudio() && !this.flight.takeoffAutobrake) {
+        this.flight.takeoffAutobrake = { missed:true };
+        this.log('Autobrake MAX : aucune activation automatique pendant la course.');
+      }
       if (s.ias >= 100) this.once('c100', () => this.say('One hundred knots', '100 nœuds'));
       // Ne pas retarder Rotate si les deux seuils sont franchis sur la même mesure.
       if (!this.flight.cvr && v.v1 > 0 && s.ias >= v.v1) this.once('cv1', () => {
@@ -1167,7 +1176,7 @@ class Copilot extends EventEmitter {
       this.log(`GSX : fin du repoussage détectée (départ ${prev.departure} → ${g.departure}, tracteur ${prev.pushStatus} → ${g.pushStatus})`);
       this.say('Pushback complete', 'GSX : repoussage terminé');
       if ((this.phase === 'PARKED' || this.phase === 'TAXI_OUT') && a.flows && !this.flight.taxiFlowDone) {
-        this.ask('taxi-flow', 'After start flow?', 'Je prépare l\'avion pour le roulage (spoilers, autobrake MAX) ?', {
+        this.ask('taxi-flow', 'After start flow?', this._requiresDepartureAudio() ? 'Je prépare les spoilers pour le roulage ?' : 'Je prépare l\'avion pour le roulage (spoilers, autobrake MAX) ?', {
           valid: () => this.phase === 'PARKED' || this.phase === 'TAXI_OUT',
           onYes: () => { this.flight.taxiFlowDone = true; return this.flowTaxi(); },
         });
@@ -1307,12 +1316,50 @@ class Copilot extends EventEmitter {
     this.log('Après démarrage : volets inchangés, configuration PERF de ce vol à sélectionner par le pilote.');
     await this.ac.set('spoilers', 'armed');
     const flight = this.flight;
-    const ab = await this.confirmAutobrake('MAX', () => this.flight === flight && !this.paused && this.state?.onGround === true);
+    const deferred = this._requiresDepartureAudio();
+    const ab = !deferred && await this.confirmAutobrake('MAX', () => this.flight === flight &&
+      !this._requiresDepartureAudio() && !this.paused && this.state?.onGround === true);
+    if (deferred) this.log('Autobrake MAX : armement réservé à la demande de décollage ATC LAT.');
     // Avec l'ATC LAT, le roulage autorisé déclenche l'arrêt, même si le flow a été fait plus tôt.
     // Sans cette liaison, conserver le flow après démarrage comme déclencheur.
     if (this.atc !== 'atclat' && !this.atcLatDepartureSeen && this.settings.auto.apuDeparture)
       await this.departureApuOff(() => this.settings.auto.apuDeparture && this.atc !== 'atclat' && !this.atcLatDepartureSeen);
     this.say(`Ground spoilers armed${ab ? ', autobrake max confirmed' : ''}. Set takeoff flaps after performance.`, `Spoilers armés${ab ? ', autobrake MAX confirmé' : ''}. Volets inchangés : après ta PERF, sélectionne-les ou donne-moi la position voulue.`);
+  }
+
+  // LAT envoie la réponse Tour à la demande prêt au départ : maintien avant piste ou autorisation.
+  // Une simple instruction de contacter la Tour n'est pas une demande de décollage.
+  takeoffAutobrakeToken() {
+    const st = this.atcLat, last = st?.lastAtc, now = Date.now();
+    if (this.atc !== 'atclat' || !this.settings.auto.flows || !st?.plan?.callsign || !st.depRwy ||
+        now-(this.atcLatRecu || 0)>4000 || !Number.isFinite(last?.at) ||
+        now-last.at<0 || now-last.at>90000 || this.takeoffAutobrakeCancelledAt === last.at) return null;
+    const holding = st.phase === 'holding' && /maintenez avant piste|hold short runway/i.test(last.text || '');
+    const cleared = st.phase === 'takeoff' && /autoris[eé](?: au)? d[eé]collage|cleared for takeoff/i.test(last.text || '');
+    return holding || cleared ? clearancePlanKey(st) + '/' + last.at : null;
+  }
+
+  takeoffAutobrakeReady() {
+    const s = this.state, age = Date.now()-s?.t;
+    return !this.paused && !this.flight.realLanding && s?.onGround === true &&
+      ['PARKED','TAXI_OUT'].includes(this.phase) && !this._gsxPushing() &&
+      Number.isFinite(age) && age>=0 && age<=1500 &&
+      s.enginesRunning===2 && Number.isFinite(s.gs) && s.gs>=0 && s.gs<=3 &&
+      Number.isFinite(s.ias) && s.ias<35 && Number.isFinite(s.n1_1) && Number.isFinite(s.n1_2) &&
+      s.n1_1>=15 && s.n1_1<=40 && s.n1_2>=15 && s.n1_2<=40;
+  }
+
+  async maybeTakeoffAutobrake() {
+    const token = this.takeoffAutobrakeToken();
+    if (!token || this.flight.takeoffAutobrake || !this.takeoffAutobrakeReady() ||
+        Date.now() < (this.atcBusyUntil || 0)) return;
+    const action = this.flight.takeoffAutobrake = {token};
+    const valid = () => this.flight.takeoffAutobrake===action && this.takeoffAutobrakeToken()===token &&
+      this.takeoffAutobrakeReady();
+    this.log('Autobrake MAX : réponse ATC à la demande de décollage, avion arrêté.');
+    const ok = await this.confirmAutobrake('MAX', valid);
+    if (ok && valid()) this.say('Autobrake MAX confirmed', 'Autobrake MAX confirmé pour le décollage');
+    else if (!valid()) this.log('Autobrake MAX : contexte modifié, vérifier manuellement avant décollage.');
   }
 
   lineupLightsReady(mode, flight) {
@@ -1585,6 +1632,7 @@ class Copilot extends EventEmitter {
     const st = this.atcLat;
     this.atcInitialCancelled = st?.initialClearanceAudio?.id || this.atcInitialCancelled;
     this.apuTaxiCancelledAt = st?.lastAtc?.at;
+    this.takeoffAutobrakeCancelledAt = st?.lastAtc?.at;
     this.atcLatDepartureSeen = !!st && this.atc === 'atclat';
     this.atcHandledFt = st ? Number(st.clearedFt) : NaN;
     this.atcHandledSquawk = st && st.squawk ? String(st.squawk).padStart(4, '0') : null;
