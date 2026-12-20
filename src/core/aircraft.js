@@ -199,6 +199,44 @@ class Aircraft {
     } finally { this._autobrakeBusy = false; }
   }
 
+  // Fenix FCU APPR uses an incrementing counter: odd=pressed, even=released.
+  // Never send a blind toggle and never retry the press if the lamp is unknown.
+  async setFcuAppr(valid=()=>true) {
+    if(this.demo||this._fcuApprBusy||!valid())return false;
+    this._fcuApprBusy=true;
+    const fresh=()=>{const p=this.sim?.appr;return p&&Number.isFinite(p.t)&&Date.now()-p.t>=0&&Date.now()-p.t<=1200?p:null;};
+    try{
+      const before=fresh();
+      if(!before||before.locLamp!==1||before.apprLamp!==0||before.power!==1||
+         !Number.isSafeInteger(before.counter)||before.counter<0||before.counter%2!==0||!valid())return false;
+      const n=before.counter, lv='S_FCU_APPR';
+      if(!(await this.writeCounter(lv,n+1)))return false;
+      let released=false;
+      for(let i=0;i<5;i++){
+        await wait(250);
+        const p=fresh();
+        if(!p||p.t<=before.t||p.counter===n)continue;
+        if(p.counter===n+2){released=true;break;}
+        if(p.counter!==n+1)break; // an external or pilot action intervened
+        released=await this.writeCounter(lv,n+2);
+        break;
+      }
+      if(!released){this.log('FCU APPR : relâchement non confirmé, aucun nouvel appui');return false;}
+      let seen=0,last=null;
+      for(let i=0;i<8;i++){
+        await wait(250);
+        const p=fresh();
+        if(!p||p.t===last)continue;
+        last=p.t;
+        if(p.apprLamp===1&&p.counter===n+2){if(++seen>=2){this.log('FCU APPR : voyant confirmé après un seul appui.');return true;}}
+        else seen=0;
+        if(p.counter!==n+1&&p.counter!==n+2)break;
+      }
+      this.log('FCU APPR : voyant non confirmé après un seul appui.');
+      return false;
+    }finally{this._fcuApprBusy=false;}
+  }
+
   async fcuAltitudeShown() {
     const n = await this.read(this.ctl('fcuAltitude').display);
     return Number.isInteger(n) && n >= 100 && n <= 49000 ? n : null;
