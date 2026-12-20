@@ -34,6 +34,8 @@ const DEF_XPDR = 3;
 const REQ_STATE = 1;
 const REQ_TITLE = 2;
 const REQ_XPDR = 3;
+const DEF_BRAKES = 4;
+const REQ_BRAKES = 4;
 let nextTempDef = 100;
 
 class Sim extends EventEmitter {
@@ -138,6 +140,14 @@ class Sim extends EventEmitter {
     h.addToDataDefinition(DEF_TITLE, 'TITLE', null, SimConnectDataType.STRING256);
     // transpondeur à part : si le simu refuse cette variable, le reste continue de marcher
     h.addToDataDefinition(DEF_XPDR, 'TRANSPONDER CODE:1', 'Bco16', SimConnectDataType.FLOAT64);
+    // Diagnostic facultatif, isolé de la télémétrie de vol principale.
+    this.brakes = null;
+    this.brakesDefined = false;
+    try {
+      h.addToDataDefinition(DEF_BRAKES, 'BRAKE LEFT POSITION', 'percent', SimConnectDataType.FLOAT64);
+      h.addToDataDefinition(DEF_BRAKES, 'BRAKE RIGHT POSITION', 'percent', SimConnectDataType.FLOAT64);
+      this.brakesDefined = true;
+    } catch (e) { this.log('Diagnostic freins indisponible : ' + e.message); }
     this.xpdr = undefined;
     this._titleCounter = 0;
     this._simEvents = new Map(); // à refaire après chaque reconnexion
@@ -154,6 +164,10 @@ class Sim extends EventEmitter {
       if (this._titleCounter++ % 20 === 0) {
         this.handle.requestDataOnSimObject(REQ_TITLE, DEF_TITLE, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE);
       }
+      if (this.brakesDefined) {
+        try { this.handle.requestDataOnSimObject(REQ_BRAKES, DEF_BRAKES, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE); }
+        catch (e) { this.brakesDefined = false; this.brakes = null; this.log('Diagnostic freins indisponible : '+e.message); }
+      }
     } catch (e) {
       this.log('SimConnect : demande refusée ' + e.message);
     }
@@ -165,6 +179,12 @@ class Sim extends EventEmitter {
       return;
     }
     if (d.requestID === REQ_XPDR) { this.xpdr = d.data.readFloat64(); return; }
+    if (d.requestID === REQ_BRAKES) {
+      const left = d.data.readFloat64(), right = d.data.readFloat64();
+      const valid = n => Number.isFinite(n) && n >= 0 && n <= 100;
+      this.brakes = { left: valid(left) ? left : null, right: valid(right) ? right : null, t: Date.now() };
+      return;
+    }
     if (d.requestID !== REQ_STATE) return;
     this._lastData = Date.now(); this._gotData = true;
     const s = {};
@@ -177,6 +197,7 @@ class Sim extends EventEmitter {
     s.title = this.title;
     s.xpdr = this.xpdr;
     s.t = Date.now();
+    if (this.brakes && s.t - this.brakes.t <= 1000) s.brakes = {...this.brakes};
     this.state = s;
     this.emit('state', s);
   }

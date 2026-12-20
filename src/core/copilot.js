@@ -178,6 +178,44 @@ class Copilot extends EventEmitter {
     this.say(`Unable to set altitude. Set ${spellDigits(ft)} feet manually on the FCU.`, `Affiche ${ft} ft à la main au FCU : je n’ai pas pu confirmer le réglage.`);
   }
 
+  // Diagnostic passif : distinguer un voyant éteint d'une télémétrie perdue.
+  watchAutobrake(s) {
+    const age = Date.now() - s?.t;
+    const valid = Number.isFinite(age) && age >= 0 && age <= 1500 && !this.paused;
+    const lamps = ['MAX','MED','LO'].map(mode => s?.lv?.['I_MIP_AUTOBRAKE_'+mode+'_L']);
+    const m = this.autobrakeWatch;
+    if (!valid || !lamps.every(v => v === 0 || v === 1)) {
+      if (m?.confirmed) this.log('Autobrake suivi : lecture voyants interrompue ; état non confirmé.');
+      this.autobrakeWatch = null;
+      return;
+    }
+    if (m && s.t <= m.t) return;
+    const modes = ['MAX','MED','LO'].filter((_,i)=>lamps[i]===1);
+    const mode = modes.join('+') || 'OFF';
+    const number = n => Number.isFinite(n) ? Math.round(n*10)/10 : 'indisponible';
+    const named = v => typeof v === 'boolean' ? (v ? 'oui' : 'non') : 'indisponible';
+    const brakes = s.brakes && Number.isFinite(s.brakes.t) && s.t-s.brakes.t >= 0 && s.t-s.brakes.t <= 1000 ? s.brakes : null;
+    const context = {
+      phase:this.phase, sol:named(s.onGround), gs_kt:number(s.gs),
+      freinParking:named(s.parkBrake),
+      freinG_pct:number(brakes?.left), freinD_pct:number(brakes?.right),
+      ageFreins_ms:number(brakes ? s.t-brakes.t : NaN),
+      spoilersSelecteur:number(s.lv?.A_FC_SPEEDBRAKE), spoilersPosition:number(s.spoilers),
+      moteurs:number(s.enginesRunning), N1G:number(s.n1_1), N1D:number(s.n1_2),
+      GSX_depart:this.gsx?.departure, GSX_push:this.gsx?.pushStatus,
+      gesteCopiloteAutobrake:!!this.ac?._autobrakeBusy
+    };
+    const seen = m && s.t-m.t <= 1500 ? m : {};
+    const count = seen.candidate === mode ? (seen.count || 0)+1 : 1;
+    const next = this.autobrakeWatch = {t:s.t,candidate:mode,count,confirmed:seen.confirmed,context,confirmedContext:seen.confirmedContext};
+    if (next.confirmed === mode) { next.confirmedContext = context; return; }
+    if (count < 2) return;
+    const before = next.confirmed;
+    next.confirmed = mode;
+    next.confirmedContext = context;
+    this.log('Autobrake suivi : '+(before ? before+' → '+mode : 'état initial '+mode)+' ; contexte='+JSON.stringify(context)+(before ? ' ; mesure précédente='+JSON.stringify(seen.confirmedContext) : ''));
+  }
+
   async confirmAutobrake(mode, valid) {
     const ok = await this.ac.setAutobrake(mode, valid);
     if (!ok && (!valid || valid())) this.warn('Check autobrake '+mode, 'Vérifie l’autobrake '+mode+' : voyant non confirmé.');
@@ -451,7 +489,7 @@ class Copilot extends EventEmitter {
     // Chargement du simulateur (écran « Prêt à voler », téléportation) : les valeurs sautent pendant
     // quelques secondes. On ne démarre qu'avec des données stables 8 s, et on repart de zéro sur un saut.
     const jump = this.prev && (Math.abs((s.alt || 0) - (this.prev.alt || 0)) > 3000 || (s.onGround !== this.prev.onGround && Math.abs((s.alt || 0) - (this.prev.alt || 0)) > 1000));
-    if (jump && this.phase) { this.log('Saut de position (chargement ou téléportation) : je reprends la phase de vol à zéro.'); this.phase = null; this.flight = {}; delete this.timers.hold_init; }
+    if (jump && this.phase) { this.autobrakeWatch = null; this.log('Saut de position (chargement ou téléportation) : je reprends la phase de vol à zéro.'); this.phase = null; this.flight = {}; delete this.timers.hold_init; }
     if (!this.phase) {
       // Pendant le chargement, MSFS peut signaler un avion immobile en l'air à une altitude non nulle.
       const plausible = !this.paused && Number.isFinite(s.alt) &&
@@ -470,6 +508,7 @@ class Copilot extends EventEmitter {
     // temps réellement passé en vol (sert à reconnaître un vrai atterrissage)
     if (!s.onGround && s.agl > 100 && s.ias > 80) this.flight.airMs = (this.flight.airMs || 0) + (this.prev && this.prev.t && s.t ? Math.min(2000, s.t - this.prev.t) : 250) * this.timeScale;
     this._updatePhase(s);
+    this.watchAutobrake(s);
     if (!this.paused && this.flight.descentArmed)
       this._engageManagedDescent().catch(e => this.log('Descente gérée : ' + e.message));
     if (!s.onGround || !['PARKED', 'TAXI_OUT'].includes(this.phase)) delete this.flight.depBaroPending;
@@ -481,7 +520,8 @@ class Copilot extends EventEmitter {
         Date.now() >= (this.atcBusyUntil || 0)) {
       this.departureTaxiLights().catch(e => this.log('Feux de roulage : ' + e.message));
     }
-    if (!this.paused && this.flight.apuWantBleed && this.view.apuAvail && s.onGround) {
+    this.maybeDepartureApuOff().catch(e => this.log('APU départ : ' + e.message));
+    if (!this.paused && this.flight.apuWantBleed && this.view.apuAvail && s.onGround && s.enginesRunning < 2) {
       this.flight.apuWantBleed = false;
       if (!this.view.apuBleed) this.ac.set('apuBleed', 'on').then(() => this.say('APU available, APU bleed on', 'APU disponible, APU bleed ouvert'));
       else this.say('APU available', 'APU disponible');
@@ -583,7 +623,7 @@ class Copilot extends EventEmitter {
     const a = this.settings.auto;
     if (p === 'TAXI_OUT' && old === 'PARKED') {
       // on garde ce qui concerne le départ (repoussage GSX, QNH du départ, after start flow)
-      const keep = ['taxiLights', 'taxiFlowDone', 'pushSeen', 'pushEnded', 'depBaro', 'depBaroPending', 'beforePushDone', 'apuDepDone'];
+      const keep = ['taxiLights', 'taxiFlowDone', 'pushSeen', 'pushEnded', 'depBaro', 'depBaroPending', 'beforePushDone', 'apuDepDone', 'apuTaxiOff', 'apuTaxiPermission'];
       const taxiFlowDone = !!this.flight.taxiFlowDone;
       this.flight = Object.fromEntries(keep.filter((k) => k in this.flight).map((k) => [k, this.flight[k]]));
       this.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
@@ -603,7 +643,7 @@ class Copilot extends EventEmitter {
     if (p === 'TAXI_IN' && a.flows && this.flight.realLanding) {
       this.ask('after-landing-flow', 'After landing flow?', 'Je fais la procédure après atterrissage ?', { onYes: () => this.flowAfterLanding() });
     }
-    if (p === 'PARKED') { delete this.flight.taxiLights; this.flight.taxiFlowDone = false; this.flight.beforePushDone = false; this.flight.apuDepDone = false; this.flight.pushSeen = false; this.flight.pushEnded = false; }
+    if (p === 'PARKED') { delete this.flight.taxiLights; this.flight.taxiFlowDone = false; this.flight.beforePushDone = false; this.flight.apuDepDone = false; delete this.flight.apuTaxiOff; delete this.flight.apuTaxiPermission; this.flight.pushSeen = false; this.flight.pushEnded = false; }
     if (p === 'PARKED' && old === 'TAXI_IN') this.atcLatDepartureSeen = false;
     if (p === 'PARKED' && old === 'TAXI_IN' && a.flows && this.flight.realLanding) {
       this.ask('shutdown-flow', 'Shutdown flow?', 'Je fais la procédure d\'arrêt (seat belts, beacon, phares) ?', { onYes: () => this.flowShutdown() });
@@ -1150,7 +1190,7 @@ class Copilot extends EventEmitter {
     this.flight.apuDepDone = true;
     if (this.view.apuAvail || this.view.apuMaster) { this.flight.apuWantBleed = true; return; }
     this.ask('apu-dep', 'APU start?', 'Je démarre l\'APU pour la mise en route ?', {
-      auto: this.settings.auto.apuDeparture, valid: () => this.state && this.state.onGround && !this.view.apuAvail,
+      auto: this.settings.auto.apuDeparture, valid: () => this.state && this.state.onGround && this.state.enginesRunning === 0 && !this.view.apuAvail,
       onYes: async () => { this.flight.apuWantBleed = true; await this.cmd('apu start'); },
     });
   }
@@ -1200,17 +1240,78 @@ class Copilot extends EventEmitter {
     } finally { action.pending = false; }
   }
 
+  departureApuReady() {
+    const s = this.state;
+    const age = Date.now() - s?.t;
+    return !this.paused && s?.onGround === true && !this.flight.realLanding &&
+      ['PARKED', 'TAXI_OUT'].includes(this.phase) && !this._gsxPushing() &&
+      Number.isFinite(age) && age >= 0 && age <= 1500 &&
+      s.enginesRunning === 2 && Number.isFinite(s.n1_1) && Number.isFinite(s.n1_2) &&
+      s.n1_1 >= 15 && s.n1_2 >= 15 && s.ias < 40;
+  }
+
+  async maybeDepartureApuOff() {
+    const st = this.atcLat, last = st?.lastAtc;
+    if (this.atc !== 'atclat' || st?.phase !== 'taxi' ||
+        Date.now() - (this.atcLatRecu || 0) > 4000 ||
+        !st.plan?.callsign || !st.depRwy || !this.settings.auto.apuDeparture) return;
+    const plan = clearancePlanKey(st);
+    // Mémoriser la clairance réelle de départ, pas une simple demande ou une réponse de maintien.
+    if (Number.isFinite(last?.at) && Date.now() - last.at >= 0 && Date.now() - last.at < 120000 &&
+        last.at !== this.apuTaxiCancelledAt && this.flight.apuTaxiPermission?.at !== last.at && /roulez point d[’']arr[eê]t piste|taxi to holding point runway/i.test(last.text || ''))
+      this.flight.apuTaxiPermission = { plan, at: last.at };
+    const permission = this.flight.apuTaxiPermission;
+    if (!permission || permission.plan !== plan || Date.now() < (this.atcBusyUntil || 0)) return;
+    const valid = () => this.settings.auto.apuDeparture && this.atc === 'atclat' &&
+      this.atcLat?.phase === 'taxi' && clearancePlanKey(this.atcLat) === plan &&
+      Date.now() - (this.atcLatRecu || 0) <= 4000 && this.flight.apuTaxiPermission === permission;
+    if (this.departureApuReady()) await this.departureApuOff(valid);
+  }
+
+  async departureApuOff(allowed) {
+    if (!allowed() || !this.departureApuReady() || this.flight.apuTaxiOff) return;
+    const lv = this.state.lv || {};
+    const master = 'S_OH_ELEC_APU_MASTER', bleed = 'S_OH_PNEUMATIC_APU_BLEED';
+    if (![0, 1].includes(lv[master]) || ![0, 1].includes(lv[bleed])) return;
+    if (lv[master] === 0 && lv[bleed] === 0) return;
+    const action = this.flight.apuTaxiOff = {};
+    const valid = () => allowed() && this.flight.apuTaxiOff === action && this.departureApuReady();
+    const confirmOff = async (name) => {
+      for (let i = 0; i < 12 && valid(); i++) {
+        if (await this.ac.read(name) === 0 && valid()) return true;
+        await wait(250);
+      }
+      return false;
+    };
+    this.flight.apuWantBleed = false;
+    this.log('APU départ : arrêt demandé, deux moteurs en marche, repoussage terminé.');
+    try {
+      if (lv[bleed] !== 0 && (!valid() || !await this.ac.set('apuBleed', 'off'))) throw new Error('BLEED');
+      if (!await confirmOff(bleed)) throw new Error('BLEED');
+      // Laisser le temps au système pneumatique de se reconfigurer.
+      await wait(1500);
+      if (!valid() || await this.ac.read(bleed) !== 0 || !valid()) throw new Error('état changé');
+      const current = await this.ac.read(master);
+      if (!valid() || ![0,1].includes(current)) throw new Error('MASTER');
+      if (current === 1 && !await this.ac.set('apuMaster','off')) throw new Error('MASTER');
+      if (!await confirmOff(master)) throw new Error('MASTER');
+      this.say('APU master and bleed off', 'APU BLEED et MASTER sur OFF');
+    } catch (e) {
+      this.log('APU départ : arrêt non confirmé (' + e.message + '). Aucun nouvel essai automatique.');
+      this.warn('Check APU master and bleed', 'Vérifie l’APU BLEED et MASTER sur l’overhead.');
+    }
+  }
+
   async flowTaxi() {
     if (!this.view.seatbelts) await this.ac.set('seatbelts', 'on');
     this.log('Après démarrage : volets inchangés, configuration PERF de ce vol à sélectionner par le pilote.');
     await this.ac.set('spoilers', 'armed');
     const flight = this.flight;
     const ab = await this.confirmAutobrake('MAX', () => this.flight === flight && !this.paused && this.state?.onGround === true);
-    if (this.state && this.state.enginesRunning === 2 && this.view.apuMaster) {
-      await this.ac.set('apuBleed', 'off');
-      await wait(1500);
-      await this.ac.set('apuMaster', 'off');
-    }
+    // Avec l'ATC LAT, le roulage autorisé déclenche l'arrêt, même si le flow a été fait plus tôt.
+    // Sans cette liaison, conserver le flow après démarrage comme déclencheur.
+    if (this.atc !== 'atclat' && !this.atcLatDepartureSeen && this.settings.auto.apuDeparture)
+      await this.departureApuOff(() => this.settings.auto.apuDeparture && this.atc !== 'atclat' && !this.atcLatDepartureSeen);
     this.say(`Ground spoilers armed${ab ? ', autobrake max confirmed' : ''}. Set takeoff flaps after performance.`, `Spoilers armés${ab ? ', autobrake MAX confirmé' : ''}. Volets inchangés : après ta PERF, sélectionne-les ou donne-moi la position voulue.`);
   }
 
@@ -1483,11 +1584,13 @@ class Copilot extends EventEmitter {
     this.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
     const st = this.atcLat;
     this.atcInitialCancelled = st?.initialClearanceAudio?.id || this.atcInitialCancelled;
+    this.apuTaxiCancelledAt = st?.lastAtc?.at;
     this.atcLatDepartureSeen = !!st && this.atc === 'atclat';
     this.atcHandledFt = st ? Number(st.clearedFt) : NaN;
     this.atcHandledSquawk = st && st.squawk ? String(st.squawk).padStart(4, '0') : null;
     this.atcHandledStep = st && st.stepOffer ? st.stepOffer.fl : undefined;
     this.atcBusyUntil = 0;
+    this.autobrakeWatch = null;
     this.log('--- Vol annulé : le copilote repart de zéro ---');
     this.emit('phase', { phase: null, phaseFr: 'En attente du simulateur' });
     this.emit('view', { gsx: this.gsx, view: this.view, phase: null, phaseFr: 'En attente du simulateur', state: this.state ? { ias: this.state.ias, alt: this.state.alt, agl: this.state.agl, vs: this.state.vs, gs: this.state.gs, onGround: this.state.onGround, title: this.state.title } : {} });
