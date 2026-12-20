@@ -203,7 +203,7 @@ function showAtc(a) {
 // ---------- réglages ----------
 const AUTO_LABELS = {
   gear: 'Train (rentrer / sortir)', flaps: 'Volets', lights: 'Phares', seatbelts: 'Consignes ceinture (sinon il te demande)',
-  baro: 'Altimètres (STD / QNH)', spoilers: 'Spoilers', approachPhase: 'Phase d\'approche (MCDU) — décoché : il te le rappelle seulement',
+  baro: 'Altimètres (STD / QNH)', spoilers: 'Spoilers', approachPhase: 'Phase d\'approche (MCDU) — décoché : il te le rappelle seulement', fcuAppr: 'APPR du FCU après LOC confirmé (ATC LAT) — décoché : confirmation manuelle',
   stepClimb: 'Paliers en mode autonome', flows: 'Procédures au sol', gsx: 'Réactions aux services GSX', apuDeparture: 'APU au départ (fin d\'embarquement)', squawk: 'Transpondeur donné par mon ATC', atcAltitude: 'Niveaux autorisés par mon ATC (FCU)', perfApprCheck: 'Contrôle et relecture de ta PERF APPR', baroBoth: 'Régler aussi TON altimètre (sinon il ne règle que le sien et recoupe, comme en vrai)',
 };
 $('autoChecks').innerHTML = '<div class="label" style="margin-bottom:2px">LE COPILOTE AGIT TOUT SEUL POUR</div>' +
