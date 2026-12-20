@@ -6,6 +6,7 @@ const mcdu = require('./mcdu');
 const { CHECKLISTS } = require('./checklists');
 const { wait } = require('./aircraft');
 const gsxLib = require('./gsx');
+const {proof: fcuApprProof}=require('./fcu-appr-proof');
 
 const PHASES = ['PARKED', 'TAXI_OUT', 'TAKEOFF', 'CLIMB', 'CRUISE', 'DESCENT', 'APPROACH', 'LANDING', 'TAXI_IN'];
 const PHASE_FR = {
@@ -18,7 +19,7 @@ const DEFAULT_SETTINGS = {
   timeoutSec: 10,
   auto: {
     gear: true, flaps: true, lights: true, seatbelts: false, baro: true, spoilers: true,
-    approachPhase: true, stepClimb: true, flows: true, gsx: true, atcAltitude: true, apuDeparture: true, squawk: true, perfApprCheck: true, baroBoth: false,
+    approachPhase: true, fcuAppr:true, stepClimb: true, flows: true, gsx: true, atcAltitude: true, apuDeparture: true, squawk: true, perfApprCheck: true, baroBoth: false,
   },
   transAlt: 5000,
   transLevel: 6000,
@@ -666,7 +667,7 @@ class Copilot extends EventEmitter {
         if (s.onGround) this._groundAgain();
         else if (this._hold('ga', s.vs > 1500 && s.agl > 100, 4000) && this.flight.minAgl !== undefined && s.agl > this.flight.minAgl + 300) {
           this.warn('Go around', 'Remise des gaz : je repasse en montée.');
-          for (const k of ['posclimb', 'gearUpT', 'taxiLtOff', 'c1000', 'config1500', 'perfAppr', 'perfNextCheck', 'perfUnavailable', 'minAgl']) delete this.flight[k];
+          for (const k of ['posclimb', 'gearUpT', 'taxiLtOff', 'c1000', 'config1500', 'perfAppr', 'perfNextCheck', 'perfUnavailable', 'minAgl', 'fcuApprOffer', 'fcuApprEvidence']) delete this.flight[k];
           this._setPhase('CLIMB');
         }
         this.flight.minAgl = Math.min(this.flight.minAgl ?? 1e9, s.agl);
@@ -820,6 +821,7 @@ class Copilot extends EventEmitter {
       }
     }
 
+    if(p==='DESCENT'||p==='APPROACH')this._maybeFcuAppr(s);
     if (p === 'APPROACH') this._approachConfig(s);
 
     if (p === 'LANDING') {
@@ -831,6 +833,41 @@ class Copilot extends EventEmitter {
       if (s.accel < -5) this.once('decel', () => this.say('Decel', 'Décélération'));
       if (s.ias <= 70 && this._since(this.flight.tdT) > 1500) this.once('c70', () => this.say('Seventy knots', '70 nœuds'));
     }
+  }
+
+  _maybeFcuAppr(s) {
+    if(this.atc!=='atclat'||this.paused||!['DESCENT','APPROACH'].includes(this.phase))return;
+    const flight=this.flight;
+    const evidence=fcuApprProof(s,this.atcLat,this.atcLatRecu);
+    if(!evidence){
+      delete flight.fcuApprEvidence;
+      if(s?.appr?.locLamp===1&&s.appr.apprLamp===0&&Date.now()-(flight.fcuApprDiagAt||0)>10000){
+        flight.fcuApprDiagAt=Date.now();
+        this.log('FCU APPR en attente de preuve LOC/ILS : '+JSON.stringify({loc:s.appr.locLamp,capture:s.appr.captured,nav:s.appr.navLock,gps:s.appr.gpsNav1,glide:s.appr.hasGs,cdi:s.appr.cdi,aeroport:s.appr.airport,piste:s.appr.runway,designateur:s.appr.designator,clairance:this.atcLat?.runwayAssignment?.arr?.status,attendue:this.atcLat?.arrRwy}));
+      }
+      // Do not infer the FMA from a centred needle or the LOC lamp alone.
+      return;
+    }
+    const last=flight.fcuApprEvidence;
+    if(!last||last.key!==evidence.key||evidence.sample-last.last>1000||evidence.sample<last.last){
+      flight.fcuApprEvidence={key:evidence.key,first:evidence.sample,last:evidence.sample,count:1};return;
+    }
+    if(evidence.sample!==last.last){last.last=evidence.sample;last.count++;}
+    if(last.count<3||last.last-last.first<1000||flight.fcuApprOffer===evidence.key)return;
+    const valid=()=>this.flight===flight&&!this.paused&&['DESCENT','APPROACH'].includes(this.phase)&&
+      this.atc==='atclat'&&fcuApprProof(this.state,this.atcLat,this.atcLatRecu)?.key===evidence.key;
+    if(!valid())return;
+    flight.fcuApprOffer=evidence.key;
+    this.ask('fcu-appr-'+evidence.key,'Localizer captured. Arm approach?',
+      'LOC capturé, ILS autorisée. J’arme APPR sur le FCU ?',{
+      auto:this.settings.auto.fcuAppr!==false,valid,
+      onYes:async()=>{
+        if(!valid())return;
+        if(await this.ac.setFcuAppr(valid)) {
+          if(this.flight===flight)this.say('Approach armed','APPR armé au FCU, voyant confirmé. Surveille le FMA et la capture du plan.');
+        }else if(this.flight===flight&&['DESCENT','APPROACH'].includes(this.phase))this.warn('Check approach mode','APPR non confirmé, vérifie le FCU et le FMA. Aucun nouvel appui automatique.');
+      }
+    });
   }
 
   _approachConfig(s) {
