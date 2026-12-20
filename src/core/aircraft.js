@@ -209,13 +209,14 @@ class Aircraft {
       const before=fresh();
       if(!before||before.locLamp!==1||before.apprLamp!==0||before.power!==1||
          !Number.isSafeInteger(before.counter)||before.counter<0||before.counter%2!==0||!valid())return false;
-      const n=before.counter, lv='S_FCU_APPR';
+      // Copie les valeurs avant action : l'objet de télémétrie peut être actualisé en place.
+      const n=before.counter, beforeT=before.t, lv='S_FCU_APPR';
       if(!(await this.writeCounter(lv,n+1)))return false;
       let released=false;
       for(let i=0;i<5;i++){
         await wait(250);
         const p=fresh();
-        if(!p||p.t<=before.t||p.counter===n)continue;
+        if(!p||p.t<=beforeT||p.counter===n)continue;
         if(p.counter===n+2){released=true;break;}
         if(p.counter!==n+1)break; // an external or pilot action intervened
         released=await this.writeCounter(lv,n+2);
