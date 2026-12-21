@@ -1,0 +1,71 @@
+name: Publier Copilote Fenix Test.23 validée
+on:
+  push:
+    branches: ['publish-managed-descent-0.6.0-test.23']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/publish-managed-descent-0.6.0-test.23'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: tedchalosse/copilote-fenix
+      TARGET: 0ce0efa2b2a7eb6d17efa5afa05a04bc11642770
+      V: 0.6.0-test.23
+      RUN: '50876939503'
+      ARTIFACT: '17469889095'
+    steps:
+      - name: Vérifier et récupérer la build Windows déjà validée
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$TARGET" '.conclusion=="success" and .head_sha==$sha and .head_branch=="preview-managed-descent-0.6.0-test.23"' run.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT" > artifact.json
+          jq -e --arg sha "$TARGET" '.name=="Copilote-managed-descent-0.6.0-test.23" and .workflow_run.head_sha==$sha and .workflow_run.id==50876939503 and .expired==false and .digest=="sha256:7599cd5074b074237943d52b4363e547d82b76321eed4fe6161a5be04629c30c"' artifact.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT/zip" > verified.zip
+          echo "7599cd5074b074237943d52b4363e547d82b76321eed4fe6161a5be04629c30c  verified.zip" | sha256sum -c -
+          mkdir dist
+          unzip -q verified.zip -d dist
+          python - <<'PY'
+          import pathlib,hashlib,base64,gzip,json,re,os
+          d=pathlib.Path('dist')
+          v=os.environ['V']
+          file='Copilote-Fenix-Setup-'+v+'.exe'
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          exe=(d/file).read_bytes()
+          assert exe[:2]==b'MZ'
+          manifest=(d/'test.yml').read_text()
+          digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
+          assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s+size:\s*'+str(len(exe))+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s*- url:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert len(re.findall(re.escape(digest),manifest))>=2
+          bm=json.loads(gzip.decompress((d/(file+'.blockmap')).read_bytes()))
+          assert bm['version']=='2' and sum(bm['files'][0]['sizes'])==len(exe)
+          print('Version, binaire, manifeste et blockmap vérifiés.')
+          PY
+          sha256sum dist/*
+      - name: Publier uniquement la version Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## Copilote Fenix Test.23
+          - Descente gérée : ALT PUSH après ordre immédiat du contrôle et fin de la radio, même avant le TOD MCDU.
+          - À discrétion, attente du TOD MCDU. Les rappels radio identiques ne repoussent plus la commande.
+          - Contrôle de l'altitude FCU, de la télémétrie fraîche et de la clairance ; aucune descente OP DES forcée.
+          Tests Windows et installateur vérifiés ; essai MSFS restant à réaliser. Pour simulation uniquement.
+          Canal Test exclusivement. Stable inchangée.
+          NOTES
+          if gh release view "v$V" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release déjà présente, aucune modification automatique." >&2
+            exit 1
+          fi
+          gh release create "v$V" --repo "$REPO" --draft --prerelease --latest=false --target "$TARGET" --title "Copilote Fenix $V (test)" --notes-file notes.md "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/test.yml
+          gh release edit "v$V" --repo "$REPO" --draft=false --prerelease --latest=false
