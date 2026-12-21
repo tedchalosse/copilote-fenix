@@ -1,0 +1,57 @@
+name: Publier Copilote Fenix Test.22
+on:
+  push:
+    branches: ['publish-copilote-intelligent-0.6.0-test.22']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/publish-copilote-intelligent-0.6.0-test.22'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'd55625bb59ee2a0dcfe83d1b73aa915cef8f78e0'
+          persist-credentials: false
+      - name: Vérifier et récupérer l’artefact Windows déjà validé
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "d55625bb59ee2a0dcfe83d1b73aa915cef8f78e0"
+          test "$(node -p "require('./package.json').version")" = "0.6.0-test.22"
+          gh api repos/tedchalosse/copilote-fenix/actions/runs/50733088620 > run.json
+          jq -e '.conclusion=="success" and .head_sha=="d55625bb59ee2a0dcfe83d1b73aa915cef8f78e0"' run.json >/dev/null
+          gh api repos/tedchalosse/copilote-fenix/actions/artifacts/17409137357 > artifact.json
+          jq -e '.expired==false and .name=="Copilote-intelligent-0.6.0-test.22" and .workflow_run.id==50733088620 and .workflow_run.head_sha=="d55625bb59ee2a0dcfe83d1b73aa915cef8f78e0" and .digest=="sha256:f0450992d0e602cba66ba311e2f902a274e562e630c35a9c9880864930a6f595"' artifact.json >/dev/null
+          gh api repos/tedchalosse/copilote-fenix/actions/artifacts/17409137357/zip > verified.zip
+          echo "f0450992d0e602cba66ba311e2f902a274e562e630c35a9c9880864930a6f595  verified.zip" | sha256sum -c -
+          mkdir -p dist
+          unzip -q verified.zip -d dist
+          node <<'NODE'
+          const fs=require('node:fs'), crypto=require('node:crypto'), assert=require('node:assert/strict');
+          const file='Copilote-Fenix-Setup-0.6.0-test.22.exe';
+          assert.deepEqual(fs.readdirSync('dist').sort(),[file,file+'.blockmap','test.yml'].sort());
+          const exe=fs.readFileSync('dist/'+file);
+          assert.equal(exe.subarray(0,2).toString(),'MZ');
+          const entries=fs.readFileSync('dist/test.yml','utf8').replace(/\r/g,'').split('\n').map(l=>l.trim());
+          const hash=crypto.createHash('sha512').update(exe).digest('base64');
+          for(const line of ['version: 0.6.0-test.22','path: '+file,'- url: '+file,'sha512: '+hash,'size: '+exe.length])
+            assert.ok(entries.includes(line),'Entrée manquante : '+line);
+          const map=JSON.parse(require('node:zlib').gunzipSync(fs.readFileSync('dist/'+file+'.blockmap')));
+          assert.equal(map.version,'2');assert.equal(map.files[0].sizes.reduce((n,x)=>n+x,0),exe.length);
+          NODE
+      - name: Publier exclusivement la préversion Test déjà validée
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          V=0.6.0-test.22
+          if gh release view "v$V" --repo "tedchalosse/copilote-fenix" >/dev/null 2>&1; then echo "Release déjà présente : ne pas écraser"; exit 1; fi
+          node build-res/release-notes.js > notes.md
+          printf '\nVersion Test uniquement. 110 tests Windows et interface validés. Essai réel MSFS restant.\n' >> notes.md
+          gh release create "v$V" --repo "tedchalosse/copilote-fenix" --draft --prerelease --latest=false --target "d55625bb59ee2a0dcfe83d1b73aa915cef8f78e0" --title "Copilote Fenix $V (test)" --notes-file notes.md "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/test.yml
+          gh release edit "v$V" --repo "tedchalosse/copilote-fenix" --draft=false --prerelease --latest=false
