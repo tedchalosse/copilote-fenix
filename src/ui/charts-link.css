@@ -1,0 +1,15 @@
+.charts-link { padding: 14px 16px; }
+.charts-link-controls { display: flex; flex-wrap: wrap; gap: 7px; }
+.charts-link-controls .btn { flex: 1 1 auto; font-size: 12px; min-height: 34px; padding: 0 8px; }
+.charts-link-status { font-weight: 600; font-size: 13px; margin: 10px 0; }
+.charts-link-route { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.charts-link-route small { color: var(--muted); font-weight: normal; }
+.charts-link-list { list-style: none; padding: 0; margin: 10px 0 0; }
+.charts-row { margin: 6px 0; padding: 7px 8px; background: var(--soft); border-radius: 6px; border-left: 3px solid var(--muted); overflow-wrap: anywhere; }
+.charts-row strong, .charts-row span, .charts-row small { display: block; font-size: 12px; }
+.charts-row small { font-weight: 400; }
+.charts-row-atc { color: var(--muted); margin: 2px 0; }
+.charts-row-match, .tag.charts-tag-match { background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
+.charts-row-mismatch, .tag.charts-tag-mismatch { background: var(--red-soft); color: var(--red); border-color: var(--red); }
+.charts-row-partial, .tag.charts-tag-partial, .tag.charts-tag-stale { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+.charts-link-error { background: var(--red-soft); color: var(--red); padding: 8px; border-radius: 6px; margin: 8px 0 0; }

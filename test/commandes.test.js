@@ -47,8 +47,15 @@ test('ordres du pilote', { timeout: 60000 }, async () => {
   assert.strictEqual(ground.demo.lv.S_OH_EXT_LT_STROBE, 2);
   assert.strictEqual(ground.demo.lv.S_OH_EXT_LT_NOSE, 2);
   assert.strictEqual(ground.demo.lv.S_OH_EXT_LT_RWY_TURNOFF, 1);
-  await check('after landing flow', () => lv.S_FC_FLAPS === 0 && lv.S_OH_EXT_LT_STROBE === 1 && lv.S_OH_EXT_LT_NOSE === 1);
-  await check('shutdown flow', () => lv.S_OH_SIGNS === 0 && lv.S_OH_EXT_LT_BEACON === 0 && lv.S_OH_EXT_LT_STROBE === 0);
+  // Les flows d'arrivée ne doivent plus être exécutés en vol.
+  ground.co.phase='TAXI_IN';ground.co.state.gs=0;
+  assert.equal(await ground.co.cmd('after landing flow'),true);
+  assert.equal(ground.demo.lv.S_FC_FLAPS,0);
+  assert.equal(ground.demo.lv.S_OH_EXT_LT_STROBE,1);
+  assert.equal(ground.demo.lv.S_OH_EXT_LT_NOSE,1);
+  ground.co.phase='PARKED';ground.co.state.enginesRunning=0;ground.co.state.parkBrake=true;
+  assert.equal(await ground.co.cmd('shutdown flow'),true);
+  assert.equal(ground.demo.lv.S_OH_SIGNS,0);assert.equal(ground.demo.lv.S_OH_EXT_LT_BEACON,0);assert.equal(ground.demo.lv.S_OH_EXT_LT_STROBE,0);
   // FCU : de 36000 à 7000 ft, puis montée tirée
   await co.ac.setFcuAltitude(7000); assert.strictEqual(lv.N_FCU_ALTITUDE, 7000);
   await co.ac.setFcuAltitude(12300); assert.strictEqual(lv.N_FCU_ALTITUDE, 12300);
@@ -378,36 +385,37 @@ test('la clairance confirmée manuellement allume les feux sans liaison ATC', as
   assert.strictEqual(demo.lv.S_OH_EXT_LT_RWY_TURNOFF, 1);
 });
 
-test('annonce à 1000 ft : train, volets et données manquantes', () => {
-  for (const [lever, gearPos, flaps, expectedFlaps, warnings] of [
-    [1, 1, 4, 'FULL', []],
-    [1, 1, 3, '3', []],
-    [1, 1, 2, 'FULL', ['volets sur 2, FULL attendu']],
-    [1, 1, 4, '3', ['volets sur FULL, 3 attendu']],
-    [0, 0, 2, 'FULL', ['levier de train sur UP', 'train avant pas complètement sorti', 'volets sur 2, FULL attendu']],
-    [1, 0.55, 4, 'FULL', ['train avant pas complètement sorti']],
-    [1, undefined, undefined, 'FULL', ['position du train indisponible', 'position du sélecteur de volets indisponible']]
+test('surveillance à 1000 ft intégrée : mesures, écarts et inconnues sans double annonce', () => {
+  for (const [lever, gearPos, flaps, expectedFlaps, gearStatus, flapsStatus] of [
+    [1, 1, 4, 'FULL', 'ok', 'ok'],
+    [1, 1, 3, '3', 'ok', 'ok'],
+    [1, 1, 2, 'FULL', 'ok', 'issue'],
+    [1, 1, 4, '3', 'ok', 'issue'],
+    [0, 0, 2, 'FULL', 'issue', 'issue'],
+    [1, 0.55, 4, 'FULL', 'issue', 'ok'],
+    [1, undefined, undefined, 'FULL', 'unknown', 'unknown']
   ]) {
     const { co, demo } = setup(true);
-    const messages = [], journal = [];
-    co.log = line => journal.push(line);
+    const messages = [], reports = [];
     co.on('bubble', message => messages.push(message));
-    co.ask = () => {}; // vérifie l'annonce, indépendamment des propositions de configuration
-    co.updateSettings({ landingFlaps: expectedFlaps });
+    co.on('approach-monitor', report => reports.push(report));
+    co.ask = () => {}; // uniquement surveillance
+    co.updateSettings({ landingFlaps: expectedFlaps, auto:{perfApprCheck:false} });
     co.phase = 'APPROACH';
-    const lv = { ...demo.lv, S_MIP_GEAR: lever, S_FC_FLAPS: flaps };
-    co.onState({ ...co.state, agl: 1010, ias: 160, gearPos, lv });
-    co.onState({ ...co.state, agl: 990 });
-    co.onState({ ...co.state, agl: 980 });
+    let now=Date.now()-1000;co.approachMonitor.now=()=>now;
+    const lv = { ...demo.lv, S_MIP_GEAR: lever, S_FC_FLAPS: flaps,
+      A_FC_SPEEDBRAKE:0,I_MIP_AUTOBRAKE_LO_L:1,I_MIP_AUTOBRAKE_MED_L:0,I_MIP_AUTOBRAKE_MAX_L:0 };
+    const sample=h=>({ ...co.state,title:'Fenix A320',t:now,alt:1500,agl:h,vs:-700,ias:160,gearPos,lv,monitor:{t:now,ra:h,gearLeft:gearPos,gearRight:gearPos} });
+    co.onState(sample(1010));now+=250;
+    co.onState(sample(990));now+=250;
+    co.onState(sample(980));
     const calls = messages.filter(message => message.fr.startsWith('1000 pieds'));
     assert.strictEqual(calls.length, 1);
-    assert.ok(journal.some(line => line.includes('Configuration à 1000 ft') && line.includes('attendu=' + expectedFlaps)));
-    if (warnings.length) {
-      assert.strictEqual(calls[0].kind, 'warn');
-      for (const reason of warnings) assert.ok(calls[0].fr.includes(reason), calls[0].fr);
-    } else {
-      assert.strictEqual(calls[0].fr, '1000 pieds, train et volets vérifiés');
-    }
+    const r=reports.at(-1),gear=r.checks.find(c=>c.id==='gear'),flap=r.checks.find(c=>c.id==='flaps');
+    assert.strictEqual(gear.state,gearStatus);assert.strictEqual(flap.state,flapsStatus);
+    if(gearStatus==='issue'||flapsStatus==='issue')assert.strictEqual(calls[0].kind,'warn');
+    assert.ok(r.unknown.length>0, 'VAPP/ILS non lues ne sont pas inventées');
+    assert.doesNotMatch(calls[0].fr,/approche stabilisée/i);
   }
 });
 

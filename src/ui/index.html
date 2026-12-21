@@ -5,6 +5,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' http://127.0.0.1:* blob: data:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob: data:">
 <title>Copilote Fenix</title>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="debrief.css">
+<link rel="stylesheet" href="charts-link.css">
 </head>
 <body>
 <header class="top">
@@ -102,6 +104,11 @@
           <div class="cardhead"><span class="label">ÉTAT DE L'AVION</span></div>
           <div class="tiles" id="tiles"></div>
         </div>
+        <div class="card" id="approachMonitor">
+          <div class="cardhead"><span class="label">SURVEILLANCE APPROCHE</span><span id="approachMonitorTag" class="tag">En attente</span></div>
+          <p class="hint" id="approachMonitorMeta">Contrôle indicatif dans MSFS, aucune action sur l'avion.</p>
+          <div id="approachMonitorChecks" class="approach-checks" aria-live="polite"></div>
+        </div>
 
         <div class="card">
           <div class="cardhead">
@@ -166,7 +173,7 @@
         <div class="card">
           <div class="cardhead"><span class="label">CHOISIR UNE CHECKLIST</span></div>
           <div class="cllist" id="clList"></div>
-          <p class="hint">À la voix : « Landing checklist », puis « Checked » à chaque ligne.</p>
+          <p class="hint">À la voix : « Landing checklist », puis la réponse affichée (« Checked » lorsque c’est la réponse attendue). Si une mesure est indisponible, contrôle dans le cockpit et confirme explicitement.</p>
         </div>
       </div>
       <div class="col main">
@@ -189,6 +196,7 @@
         <div class="checks" id="autoChecks"></div>
         <label class="field check"><input type="checkbox" id="sTestChannel"> Recevoir les versions test (mises à jour en avant-première)</label>
         <label class="field check"><input type="checkbox" id="sWatchMcdu"> Surveiller le MCDU (TOD, paliers, phase d'approche)</label>
+        <label class="field check"><input type="checkbox" id="sApproachMonitor"> Surveiller l’approche (annonces uniquement)</label>
         <label class="field check"><input type="checkbox" id="sApu"> Démarrer l'APU après l'atterrissage</label>
       </div>
       <div class="card">
@@ -239,6 +247,8 @@
 <script src="volume.js"></script>
 <script src="sounds.js"></script>
 <script src="voice.js"></script>
+<script src="debrief.js"></script>
 <script src="app.js"></script>
+<script src="charts-link.js"></script>
 </body>
 </html>

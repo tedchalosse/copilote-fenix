@@ -215,6 +215,7 @@ function fillSettings(s) {
   $('timeoutVal').textContent = `${s.timeoutSec} s`;
   document.querySelectorAll('[data-auto]').forEach((c) => { c.checked = !!s.auto[c.dataset.auto]; });
   $('sWatchMcdu').checked = !!s.watchMcdu;
+  $('sApproachMonitor').checked = s.approachMonitor !== false;
   $('sTestChannel').checked = !!s.testChannel;
   $('sApu').checked = !!s.apuAfterLanding;
   $('sTA').value = s.transAlt; $('sTL').value = s.transLevel;
@@ -244,6 +245,7 @@ $('sTimeout').addEventListener('input', (e) => { $('timeoutVal').textContent = `
 $('sTimeout').addEventListener('change', (e) => upd({ timeoutSec: Number(e.target.value) }));
 document.querySelectorAll('[data-auto]').forEach((c) => c.addEventListener('change', () => upd({ auto: { [c.dataset.auto]: c.checked } })));
 $('sWatchMcdu').addEventListener('change', (e) => upd({ watchMcdu: e.target.checked }));
+$('sApproachMonitor').addEventListener('change',(e)=>upd({approachMonitor:e.target.checked}));
 $('sTestChannel').addEventListener('change', (e) => upd({ testChannel: e.target.checked }));
 $('sApu').addEventListener('change', (e) => upd({ apuAfterLanding: e.target.checked }));
 [['sTA', 'transAlt'], ['sTL', 'transLevel'], ['sApprNm', 'approachPhaseNm'], ['sF', 'fSpeed'], ['sS', 'sSpeed']].forEach(([id, key]) =>
@@ -268,6 +270,7 @@ let speechPlaying = false;
 function playNext() {
   if (speechPlaying || !speechQueue.length) return;
   speechPlaying = true;
+  window.CopiloteVoice?.setSpeaking?.(true);
   const a = new Audio('data:audio/mpeg;base64,' + speechQueue.shift());
   window.OutputVolume.attach(a);
   let finished = false;
@@ -276,6 +279,7 @@ function playNext() {
     finished = true;
     window.OutputVolume.detach(a);
     speechPlaying = false;
+    if(!speechQueue.length) window.CopiloteVoice?.setSpeaking?.(false);
     playNext();
   };
   a.onended = done; a.onerror = done;
@@ -373,21 +377,40 @@ api.on('checklists', (list) => {
   $('clList').innerHTML = list.map((c) => `<button type="button" data-cl="${c.id}">${esc(c.name)} <small>${c.count} lignes</small></button>`).join('');
   document.querySelectorAll('[data-cl]').forEach((b) => b.addEventListener('click', () => api.startChecklist(b.dataset.cl)));
 });
+let activeChecklist=null;
 function showChecklist(c) {
+  activeChecklist=c;
   const running = c && !c.done;
   $('clChecked').disabled = !running;
+  window.CopiloteVoice?.setChecklistContext?.(running?c.token:null);
+  $('clChecked').textContent=running?(c.items[c.index]?.manualFallback?'Confirmer manuellement':'Confirmer / '+(c.items[c.index]?.r||'Checked')):'Checked';
   $('clStop').disabled = !running;
   if (!c) { $('clTitle').textContent = 'AUCUNE CHECKLIST EN COURS'; $('clItems').innerHTML = ''; return; }
   $('clTitle').textContent = `${c.name.toUpperCase()}${c.done ? ' · TERMINÉE' : ''}`;
   $('clItems').innerHTML = c.items.map((it, i) => {
-    const st = it.result === 'ok' ? '✓' : it.result === 'forced' ? '✓' : it.result === 'warn' ? '!' : '';
+    const st = it.result === 'ok' ? '✓' : it.result === 'manual' ? '✓' : it.result === 'warn' ? '!' : it.result==='unknown'?'?':'';
     const cls = [it.result || '', !c.done && i === c.index ? 'cur' : ''].join(' ');
-    return `<li class="${cls}"><span class="st">${st}</span><span class="c">${esc(it.c)}</span>${it.canCheck ? '<span class="auto">vérifié</span>' : ''}<span class="r">${esc(it.r)}</span></li>`;
+    const proof=it.result==='ok'?'Mesure vérifiée':it.result==='manual'?'Confirmé par le pilote':it.verification==='mismatch'?'Écart observé':it.verification==='unknown'?'Non vérifiable':it.canCheck?'Contrôle disponible':'Contrôle pilote';
+    return `<li class="${cls}"><span class="st">${st}</span><span class="c">${esc(it.c)}${it.detail?`<small class="cldetail">${esc(it.detail)}</small>`:''}</span><span class="auto ${it.result||''}">${proof}</span><span class="r">${esc(it.r)}</span></li>`;
   }).join('');
   if (running) document.querySelector('[data-tab=checklists]').click();
 }
-$('clChecked').addEventListener('click', () => api.checklistAnswer());
+$('clChecked').addEventListener('click', () => {const c=activeChecklist;if(c&&!c.done&&c.token)api.checklistAnswer({token:c.token,source:'button',manual:!!c.items[c.index]?.manualFallback});});
 $('clStop').addEventListener('click', () => api.stopChecklist());
+
+// ---------- surveillance de l’approche : information seulement ----------
+function showApproachMonitor(r) {
+  const box=$('approachMonitorChecks'),tag=$('approachMonitorTag'),meta=$('approachMonitorMeta');
+  if(!r?.active){tag.className='tag';tag.textContent=settings?.approachMonitor===false?'Désactivée':'En attente';meta.textContent='Contrôle indicatif dans MSFS, aucune action sur l’avion.';box.replaceChildren();delete box.dataset.sig;return;}
+  const labels={'pending':'Contrôle en cours','partial':'Contrôle incomplet','unstable':'Écart détecté','checks-ok':'Critères surveillés vérifiés'};
+  tag.className='tag '+(r.state==='checks-ok'?'ok':r.state==='unstable'?'approach-warn':'');
+  tag.textContent=labels[r.state]||'En attente';
+  meta.textContent=(Number.isFinite(r.heightFt)?Math.round(r.heightFt)+' ft '+(r.heightSource||'')+' · ':'')+(Number.isFinite(r.vapp)?'VAPP '+Math.round(r.vapp)+' kt · ':'')+'Simulation uniquement';
+  const sig=JSON.stringify([r.checks||[],r.unknown||[]]);if(box.dataset.sig===sig)return;box.dataset.sig=sig;
+  if(!r.checks?.length&&r.unknown?.length){box.textContent=r.unknown.join(' · ');return;}
+  box.replaceChildren(...(r.checks||[]).map(q=>{const el=document.createElement('div');el.className='approach-row '+q.state;const l=document.createElement('span');l.textContent=q.label;const v=document.createElement('b');v.textContent=q.state==='ok'?'✓ '+q.fr:q.state==='issue'?'! '+q.fr:q.state==='na'?'—': '? '+q.fr;el.append(l,v);return el;}));
+}
+api.on('approach-monitor',showApproachMonitor);
 
 // ---------- branchements ----------
 api.on('status', showStatus);

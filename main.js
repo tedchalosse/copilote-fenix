@@ -10,6 +10,11 @@ const { Sim } = require('./src/core/sim');
 const { FenixApi } = require('./src/core/fenix-api');
 const { Aircraft } = require('./src/core/aircraft');
 const { Copilot, CHECKLISTS } = require('./src/core/copilot');
+const { Debrief } = require('./src/core/debrief');
+const { ChartsLink } = require('./src/core/charts-link');
+const chartsLink = new ChartsLink();
+let chartsLast = '';
+function refreshCharts(force=false) {const v=chartsLink.view();const k=JSON.stringify(v);if(force||k!==chartsLast){chartsLast=k;send('charts:state',v);}return v;}
 const { DemoFlight } = require('./src/core/demo');
 const profile = require('./src/profiles/fenix-a320.json');
 const { GSX_VARS } = require('./src/core/gsx');
@@ -34,10 +39,12 @@ let win = null;
 const userDir = () => app.getPath('userData');
 const settingsFile = () => path.join(userDir(), 'settings.json');
 const modelFile = () => path.join(userDir(), 'voice', 'vosk-model-small-en-us-0.15.tar.gz');
+let debrief = null;
 let logStream = null;
 let logPath = '';
 
 function log(msg) {
+  try { debrief?.gesture(msg); } catch {}
   const line = `${new Date().toISOString()} ${msg}\n`;
   try { if (logStream) logStream.write(line); } catch {}
   if (!app.isPackaged) process.stdout.write(line);
@@ -111,34 +118,40 @@ function recognized(title) {
 
 function wireCopilot() {
   copilot = new Copilot({ aircraft, profile, settings: loadSettings(), log });
+  debrief = new Debrief({ file: path.join(userDir(),'debriefs.json') });
+  debrief.attach(copilot);
   const safe = (s) => ({ ...s, speech: { ...(s.speech || {}), key: s.speech && s.speech.key ? '__set__' : '' } });
-  for (const ev of ['bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'atc']) {
+  for (const ev of ['bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'atc', 'approach-monitor']) {
     copilot.on(ev, (p) => send(ev, p));
   }
   copilot.on('settings', (s) => send('settings', safe(s)));
   copilotSafeSettings = () => safe(copilot.settings);
-  copilot.on('settings', (s) => { saveSettings(s); registerShortcut(); applyVoiceKey(); });
+  copilot.on('settings', (s) => { saveSettings(s); registerShortcut(); applyVoiceKey(); if(!['auto','atclat'].includes(s.atcMode)){chartsLink.updateATC(null);refreshCharts();} });
   copilot.on('bubble', (b) => { if (b.en && b.kind !== 'atc') speak(b.en); });
 
   sim.setLvars([...profile.watch, ...Object.values(GSX_VARS)]);
   sim.on('connection', (v) => {
     log(`Simulateur ${v ? 'connecté' : 'déconnecté'}`);
     setStatus({ sim: v });
+    if (!v && !demo) { copilot.paused = true; copilot._dropQuestions?.(()=>true); copilot.approachMonitor?.reset(); if(copilot.checklist)copilot.stopChecklist(); debrief?.finish('interrupted'); send('approach-monitor',{active:false,checks:[],state:'inactive'}); }
   });
   sim.on('state', (s) => {
     if (demo) return;
     const ok = recognized(s.title);
     if (ok !== status.recognized || s.title !== status.aircraft) setStatus({ recognized: ok, aircraft: s.title });
     copilot.paused = !ok;
+    debrief.observe(s,{recognized:ok,demo:false});
     copilot.onState(s);
   });
   fenix.on('connection', (v) => {
     log(`Interface Fenix ${v ? 'connectée' : 'déconnectée'}`);
     setStatus({ fenix: v });
+    if(!v&&!demo)copilot.approachMonitor?.reset();
   });
   fenix.on('screen', (side, xml) => { if (!demo) copilot.onMcduScreen(side, xml); });
-  atcLat.on('state', (st) => { if (!demo) copilot.setAtcLat(st, atcLat); });
-  atcLat.on('connection', (v) => { if (!v) copilot.setAtcLat(null, atcLat); });
+  atcLat.on('state', (st) => { if (!demo) { copilot.setAtcLat(st, atcLat); if(copilot.atc==='atclat' || copilot.settings.atcMode==='auto') chartsLink.updateATC(st); else chartsLink.updateATC(null); refreshCharts(); } });
+  atcLat.on('connection', (v) => { if (!v) { copilot.setAtcLat(null, atcLat); chartsLink.updateATC(null); refreshCharts(); } });
+  setInterval(()=>refreshCharts(),1000).unref();
   sim.start();
   fenix.start();
   atcLat.start();
@@ -146,6 +159,8 @@ function wireCopilot() {
 
 function startDemo() {
   stopDemo();
+  chartsLink.invalidate('Mode démonstration : aucun plan ATC réel comparé.'); refreshCharts();
+  copilot._dropQuestions?.(()=>true);copilot.approachMonitor?.reset();if(copilot.checklist)copilot.stopChecklist();
   demo = new DemoFlight();
   aircraft.demo = demo;
   copilot.phase = null;
@@ -154,9 +169,9 @@ function startDemo() {
   copilot.timeScale = demo.speed;
   copilot.settleMs = 0;
   copilot.mcduInfo = { td: null, sc: null, decel: null, lastScan: 0, onFpln: false };
-  demo.on('state', (s) => copilot.onState(s));
+  demo.on('state', (s) => { debrief.observe(s,{recognized:true,demo:true}); copilot.onState(s); });
   demo.on('screen', (side, xml) => copilot.onMcduScreen(side, xml));
-  demo.on('finished', () => { copilot.info('Fin du vol de démonstration.'); setTimeout(stopDemo, 4000); });
+  demo.on('finished', () => { debrief?.finish('demo'); copilot.info('Fin du vol de démonstration.'); setTimeout(stopDemo, 4000); });
   demo.start();
   setStatus({ demo: true });
   copilot.info('Vol de démonstration lancé (accéléré). Les gestes du copilote ne touchent pas ton simulateur.');
@@ -164,6 +179,8 @@ function startDemo() {
 
 function stopDemo() {
   if (!demo) return;
+  debrief?.finish('demo');
+  copilot._dropQuestions?.(()=>true);copilot.approachMonitor?.reset();if(copilot.checklist)copilot.stopChecklist();copilot.paused=true;
   demo.stop();
   demo.removeAllListeners();
   demo = null;
@@ -252,6 +269,7 @@ function createWindow() {
     send('speech:status', speechStatus());
     send('checklists', CHECKLISTS.map((c) => ({ id: c.id, name: c.name, count: c.items.length })));
     send('atc', { mode: copilot.atc, detected: copilot.beyondDetected, atcLat: !!copilot.atcLat });
+    refreshCharts(true);
   });
   if (process.env.COPILOTE_SHOT) {
     // Outil de vérification : lance la démo puis enregistre une capture de la fenêtre.
@@ -317,10 +335,21 @@ app.whenReady().then(async () => {
   }
   ipcMain.handle('answer', (_e, yes) => copilot.answer(!!yes));
   ipcMain.handle('checklist:start', (_e, id) => copilot.startChecklist(id));
-  ipcMain.handle('checklist:answer', () => copilot.checklistAnswer());
+  ipcMain.handle('checklist:answer', (_e,input) => copilot.checklistAnswer(input));
   ipcMain.handle('checklist:stop', () => copilot.stopChecklist());
   ipcMain.handle('settings:update', (_e, s) => copilot.updateSettings(s));
-  ipcMain.handle('flight:cancel', () => copilot.cancelFlight());
+  ipcMain.handle('flight:cancel', () => { debrief?.finish('cancelled'); chartsLink.invalidate(); refreshCharts(); return copilot.cancelFlight(); });
+  ipcMain.handle('debrief:get',()=>debrief?.snapshot());
+  ipcMain.handle('charts:status',()=>chartsLink.view());
+  ipcMain.handle('charts:clear',()=>{chartsLink.clear(); refreshCharts(true); return {ok:true};});
+  ipcMain.handle('charts:choose',async()=>{
+    if(demo)return {ok:false,error:'Arrête la démonstration pour comparer le plan réel.'};
+    try {
+      const r=await dialog.showOpenDialog(win,{title:'Choisir un export LAT Charts',filters:[{name:'Plan LAT Charts JSON',extensions:['json']}],properties:['openFile']});
+      if(r.canceled||!r.filePaths?.[0])return {ok:false,canceled:true};
+      await chartsLink.importFile(r.filePaths[0]);refreshCharts(true);return {ok:true};
+    } catch {return {ok:false,error:'Plan LAT Charts invalide ou illisible. Réexporte le plan depuis LAT Charts 0.4.'};}
+  });
   ipcMain.handle('demo:start', () => startDemo());
   ipcMain.handle('demo:stop', () => stopDemo());
   ipcMain.handle('log:open', () => shell.showItemInFolder(logPath));
@@ -355,6 +384,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('will-quit', () => {
+  debrief?.finish('closed');
   globalShortcut.unregisterAll();
   sim.stop();
   fenix.stop();

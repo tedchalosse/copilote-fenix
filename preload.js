@@ -1,7 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
-const channels = ['status', 'bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'checklists', 'settings', 'atc', 'voice:progress', 'voice:ptt', 'speak', 'speech:status', 'update'];
+const channels = ['status', 'bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'checklists', 'settings', 'atc', 'voice:progress', 'voice:ptt', 'speak', 'speech:status', 'update', 'approach-monitor','charts:state'];
 
 contextBridge.exposeInMainWorld('copilote', {
   on(channel, fn) {
@@ -10,8 +10,10 @@ contextBridge.exposeInMainWorld('copilote', {
   },
   cmd: (c) => ipcRenderer.invoke('cmd', c),
   answer: (yes) => ipcRenderer.invoke('answer', yes),
+  debrief:()=>ipcRenderer.invoke('debrief:get'),
+  chartsChoose:()=>ipcRenderer.invoke('charts:choose'), chartsClear:()=>ipcRenderer.invoke('charts:clear'), chartsStatus:()=>ipcRenderer.invoke('charts:status'),
   startChecklist: (id) => ipcRenderer.invoke('checklist:start', id),
-  checklistAnswer: () => ipcRenderer.invoke('checklist:answer'),
+  checklistAnswer: (input) => ipcRenderer.invoke('checklist:answer',input),
   stopChecklist: () => ipcRenderer.invoke('checklist:stop'),
   updateSettings: (s) => ipcRenderer.invoke('settings:update', s),
   cancelFlight: () => ipcRenderer.invoke('flight:cancel'),

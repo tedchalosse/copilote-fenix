@@ -203,3 +203,7 @@ main { background: linear-gradient(rgba(11, 35, 83, .28), rgba(11, 35, 83, .45))
 .sound-strip input[type=range] { width:118px; margin:0; accent-color:#2859a7; cursor:pointer; }
 .sound-strip output { min-width:46px; text-align:right; font-variant-numeric:tabular-nums; }
 .sound-strip :focus-visible { outline:2px solid #2859a7; outline-offset:2px; }
+
+.approach-checks{display:grid;gap:6px}.approach-row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;font-size:12px;padding:4px 0;border-bottom:1px solid var(--line)}.approach-row b{font-size:11px;max-width:65%;text-align:right;color:var(--muted);font-weight:600}.approach-row.ok b{color:var(--ok)}.approach-row.issue b,.tag.approach-warn{color:var(--warn)}.tag.approach-warn{border:1px solid currentColor}.approach-row.unknown b{color:var(--muted)}
+
+.cldetail{display:block;color:var(--muted);font-size:11px;font-weight:400;margin-top:3px}.clitems .auto{background:var(--soft);color:var(--muted)}.clitems .auto.ok{background:var(--ok-bg);color:var(--ok)}.clitems .auto.warn,.clitems .auto.unknown{color:var(--warn)}.clitems li.manual .st{color:var(--muted)}.clitems li.unknown .st{color:var(--warn)}

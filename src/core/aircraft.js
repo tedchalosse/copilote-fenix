@@ -60,6 +60,37 @@ class Aircraft {
     return ok;
   }
 
+  // Position absolue : ne rien écrire si le bouton est déjà en place, inconnu
+  // ou si le contexte a changé. Vérifier la lecture après une seule tentative.
+  async setVerified(key, name, valid = () => true) {
+    const c = this.ctl(key), target = this.value(key, name);
+    const names = c.lvars || [c.lvar], allowed = Object.values(c.values);
+    if (!valid()) return false;
+    this._verifiedSets = this._verifiedSets || new Map();
+    if (this._verifiedSets.has(key)) return false; // aucun geste concurrent
+    const token = {};
+    this._verifiedSets.set(key, token);
+    const read = async lv => { try { return await this.read(lv); } catch { return null; } };
+    try {
+      const current = await Promise.all(names.map(read));
+      if (!valid() || current.some(v => !Number.isFinite(v) || !allowed.includes(v))) return false;
+      for (let i=0; i<names.length; i++) {
+        if (!valid()) return false;
+        if (current[i] !== target && !await this.write(names[i], target)) return false;
+      }
+      for (let i=0; i<5 && valid(); i++) {
+        if (i) await wait(250);
+        if (!valid()) return false;
+        const observed=await Promise.all(names.map(read));
+        if (valid() && observed.every(v=>v===target)) {
+          this.log('Geste vérifié : '+key+' → '+name);
+          return true;
+        }
+      }
+      return false;
+    } finally { if (this._verifiedSets.get(key)===token) this._verifiedSets.delete(key); }
+  }
+
   // Bouton-poussoir : relâché, puis appuyé 200 ms, puis relâché (sinon le Fenix ne voit pas l'appui).
   async pulse(key) {
     const c = this.ctl(key);

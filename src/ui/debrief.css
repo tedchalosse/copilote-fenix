@@ -1,0 +1,13 @@
+.debrief-select { padding: 8px 12px; border: 1px solid var(--line); background: #fff; border-radius: 7px; color: var(--navy); font: inherit; max-width: 100%; }
+.debrief-caption { font-weight: 650; color: var(--navy); margin: 0 0 8px; }
+.debrief-stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(145px,1fr)); gap: 8px; margin: 18px 0; }
+.debrief-metric { background: var(--soft); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 4px; }
+.debrief-metric strong { font: 700 22px var(--head); }
+.debrief-metric span { color: var(--muted); font-size: 12px; }
+.debrief-scroll { max-height: 57vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.debrief-table { width: 100%; border-collapse: collapse; }
+.debrief-table th, .debrief-table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.debrief-table thead th { position: sticky; top: 0; background: var(--navy); color: white; z-index: 1; }
+.debrief-table td { vertical-align: top; }
+.debrief-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.debrief-warning { background: var(--warn-bg); color: var(--warn); }

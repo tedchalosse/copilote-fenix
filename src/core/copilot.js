@@ -4,6 +4,8 @@
 const { EventEmitter } = require('events');
 const mcdu = require('./mcdu');
 const { CHECKLISTS } = require('./checklists');
+const checklistRunner = require('./checklist-runner');
+const {ApproachMonitor}=require('./approach-monitor');
 const { wait } = require('./aircraft');
 const gsxLib = require('./gsx');
 const {proof: fcuApprProof}=require('./fcu-appr-proof');
@@ -30,6 +32,7 @@ const DEFAULT_SETTINGS = {
   sSpeed: 210,
   approachPhaseNm: 15,
   watchMcdu: true,
+  approachMonitor: true,
   testChannel: /-/.test(require('../../package.json').version), // recevoir les versions test
   sounds: true,
   voice: { enabled: false, mode: 'key', shortcut: 'Ctrl+Alt+C' },
@@ -44,7 +47,7 @@ const clearancePlanKey = (st) => JSON.stringify(st?.plan || null);
 const rotationPlan = st => {
   const p=st?.plan;
   if(!p?.callsign||!p.origin||!p.dest)return null;
-  return {key:clearancePlanKey(st),origin:p.origin,dest:p.dest,callsign:p.callsign};
+  return {key:JSON.stringify([p.callsign,p.origin,p.dest]),origin:p.origin,dest:p.dest,callsign:p.callsign};
 };
 const ROTATION_DEPARTURE = new Set(['gate','cleared','push','taxi','holding']);
 const ROTATION_ARRIVAL = new Set(['DESCENT','APPROACH','LANDING','TAXI_IN','PARKED']);
@@ -76,6 +79,7 @@ class Copilot extends EventEmitter {
     this.queue = [];
     this.declined = {};
     this.checklist = null;
+    this.approachMonitor=new ApproachMonitor();
     this.busy = false;
     this.timers = {};
     this.mcduScreen = null;
@@ -89,6 +93,7 @@ class Copilot extends EventEmitter {
   // ---------- réglages / ATC ----------
   updateSettings(s) {
     this.settings = mergeSettings(this.settings, s);
+    if(this.settings.approachMonitor===false){this.approachMonitor.reset();this._monitorApproach(this.state,true);}
     this.emit('settings', this.settings);
   }
 
@@ -128,6 +133,7 @@ class Copilot extends EventEmitter {
       }
     }
     if(nextPlan)this.lastRotationPlan=nextPlan;
+    this._handleRunwayChange(st, nextPlan);
     const planChanged = changedPlan || (!!st && !!prev && clearancePlanKey(st) !== clearancePlanKey(prev));
     if (planChanged) {
       this.atcHandledStep = undefined;
@@ -142,6 +148,7 @@ class Copilot extends EventEmitter {
     }
     if (atcLink) this.atcLink = atcLink;
     if (was !== !!st) {
+      if(!st)this._dropQuestions(id=>/^(atc-|fcu-appr-)/.test(id));
       this.emit('atc', { mode: this.atc, detected: this.beyondDetected, atcLat: !!st });
       if (this.settings.atcMode === 'auto' || this.settings.atcMode === 'atclat') {
         this.info(st ? 'ATC Les Ailes Tricolores relié : je suis les niveaux qu\'il autorise et je fais les demandes de palier.' : 'ATC Les Ailes Tricolores n\'est plus relié.');
@@ -158,13 +165,72 @@ class Copilot extends EventEmitter {
     if (st && this.atc === 'atclat' && !this.paused && this.phase) this._atcLatLogic(prev, st);
   }
 
+  _freshState(now=Date.now()) {
+    const t=this.state?.t;
+    // Les fixtures et la démo historique n'ont pas toujours de timestamp ;
+    // SimConnect, lui, fournit t sur toutes les trames.
+    return !!this.state && !this.paused && (t==null ? !this.state.title || !!this.ac.demo :
+      Number.isFinite(t) && now-t>=0 && now-t<=2000);
+  }
+
+  _dropQuestions(predicate) {
+    this.queue=this.queue.filter(q=>!predicate(q.id));
+    if(this.pending&&predicate(this.pending.id))this._cancelPending();
+  }
+
+  _handleRunwayChange(st, plan) {
+    if(!st||!plan)return;
+    const validRwy=r=>typeof r==='string'&&/^(0[1-9]|[12][0-9]|3[0-6])[LRC]?$/.test(r);
+    const prev=this.runwayContext;
+    const next={key:plan.key,dep:validRwy(st.depRwy)?st.depRwy:null,arr:validRwy(st.arrRwy)?st.arrRwy:null};
+    if(prev?.key===next.key){
+      next.dep=next.dep||prev.dep;next.arr=next.arr||prev.arr;
+      for(const role of ['dep','arr']){
+        if(!prev[role]||!next[role]||prev[role]===next[role])continue;
+        if(role==='dep'&&['PARKED','TAXI_OUT'].includes(this.phase)){
+          this._dropQuestions(id=>/^(taxi-flow|atc-alt-initial-|belts-on-ground)/.test(id));
+          // La nouvelle piste n'est pas une nouvelle autorisation de décollage.
+          this.takeoffAutobrakeCancelledAt=st.lastAtc?.at;
+          this.apuTaxiCancelledAt=st.lastAtc?.at;
+          delete this.flight.lineUpClearance;delete this.flight.apuTaxiPermission;
+          this.info('Piste de départ modifiée : '+prev.dep+' → '+next.dep+'. Vérifie PERF décollage, SID et briefing.');
+        }
+        if(role==='arr'&&['CRUISE','DESCENT','APPROACH','CLIMB'].includes(this.phase)){
+          this._dropQuestions(id=>/^(fcu-appr-|appr-phase|gear-down|flaps-.*-dn)/.test(id));
+          this.flight.approachRevision=(this.flight.approachRevision||0)+1;
+          for(const k of ['fcuApprEvidence','fcuApprOffer','perfAppr','perfNextCheck','perfUnavailable','config1500'])delete this.flight[k];
+          this.mcduInfo.decel=null;
+          this.info('Piste d’arrivée modifiée : '+prev.arr+' → '+next.arr+'. Vérifie approche, PERF APPR et minimums ; aucun changement FCU automatique.');
+        }
+      }
+    }
+    this.runwayContext=next;
+  }
+
+  _goAround(s) {
+    if(this.phase==='CLIMB')return;
+    // Supprimer les gestes de l'ancienne approche, y compris les réponses
+    // en attente. L'altitude suivante reste strictement celle de l'ATC.
+    this._dropQuestions(id=>/^(fcu-appr-|appr-phase|gear-down|flaps-.*-dn|after-landing-flow|atc-descent|atc-alt-)/.test(id));
+    this.flight.approachRevision=(this.flight.approachRevision||0)+1;
+    this.flight.goAroundCount=(this.flight.goAroundCount||0)+1;
+    for(const k of ['realLanding','tdT','spl','rev','decel','c70','posclimb','gearUpT','taxiLtOff','c1000','config1500',
+      'perfAppr','perfNextCheck','perfUnavailable','minAgl','fcuApprOffer','fcuApprEvidence','apprActivated','appr-remind','descentArmed'])delete this.flight[k];
+    // Une ancienne clairance de descente ne doit pas être rejouée lors de la remise de gaz.
+    this.atcHandledFt=Number(this.atcLat?.clearedFt);
+    this.mcduInfo.decel=null;this.mcduInfo.td=null;
+    for(const k of ['ga','gnd','slow','crz','dsc1'])delete this.timers['hold_'+k];
+    this.warn('Go around','Remise des gaz confirmée : je repasse en montée ; approche et contrôles réarmés.');
+    this._setPhase('CLIMB');
+  }
+
   // Réarmement d'une rotation, sans annuler la nouvelle clairance.
   // Deux plans différents qui s'enchaînent au même aéroport sont requis ;
   // une reconnexion au même vol ne doit jamais réinitialiser une approche.
   _maybeStartRotation(s,now=Date.now()) {
     const r=this.rotationCandidate, st=this.atcLat;
     if(!r)return false;
-    const ready=this.atc==='atclat' && st && clearancePlanKey(st)===r.key &&
+    const ready=this.atc==='atclat' && st && rotationPlan(st)?.key===r.key &&
       ROTATION_DEPARTURE.has(st.phase) && !this.paused && !this.busy &&
       ROTATION_ARRIVAL.has(this.phase) &&
       Number.isFinite(this.atcLatRecu) && now-this.atcLatRecu>=0 && now-this.atcLatRecu<=4000 &&
@@ -190,6 +256,7 @@ class Copilot extends EventEmitter {
     this.apuTaxiCancelledAt=undefined;this.takeoffAutobrakeCancelledAt=undefined;
     this.autobrakeWatch=null;this.atcLatDepartureSeen=true;
     this.rotationCandidate=null;this.rotationStopped=null;
+    this.emit('rotation',{at:now,phase:'PARKED'});
     this._setPhase('PARKED',true);
     this.info('Nouvelle rotation '+r.from+' → '+r.to+' : procédures de départ réarmées.');
     return true;
@@ -466,6 +533,14 @@ class Copilot extends EventEmitter {
     clearTimeout(this.timers.pending);
     this.pending = null;
     this.emit('pending', null);
+    if (yes && (this.paused || (this.state && !this._freshState()) || (q.valid && !q.valid()))) {
+      this.log('Réponse ignorée : le contexte ou la télémétrie a changé.');
+      yes=false;
+      // Ni action ni refus enregistré pour une proposition devenue obsolète.
+      clearTimeout(this.timers.next);
+      this.timers.next=setTimeout(()=>this._showNext(),700);
+      return;
+    }
     if (yes) {
       // l'avion met quelques secondes à montrer le résultat (volets en mouvement…) : pas de nouvelle question identique tout de suite
       (this.doneAt = this.doneAt || {})[q.id] = Date.now();
@@ -552,7 +627,14 @@ class Copilot extends EventEmitter {
     // Chargement du simulateur (écran « Prêt à voler », téléportation) : les valeurs sautent pendant
     // quelques secondes. On ne démarre qu'avec des données stables 8 s, et on repart de zéro sur un saut.
     const jump = this.prev && (Math.abs((s.alt || 0) - (this.prev.alt || 0)) > 3000 || (s.onGround !== this.prev.onGround && Math.abs((s.alt || 0) - (this.prev.alt || 0)) > 1000));
-    if (jump && this.phase) { this.autobrakeWatch = null; this.log('Saut de position (chargement ou téléportation) : je reprends la phase de vol à zéro.'); this.phase = null; this.flight = {}; delete this.timers.hold_init; }
+    if (jump && this.phase) {
+      this.autobrakeWatch=null;
+      this.log('Saut de position (chargement ou téléportation) : je reprends la phase de vol à zéro.');
+      this._dropQuestions(()=>true);this.phase=null;this.flight={};delete this.timers.hold_init;
+    }
+    if(this.paused){this._monitorApproach(s,true);this._dropQuestions(()=>true);delete this.timers.hold_ga;delete this.timers.hold_init;
+      this.emit('view',{gsx:this.gsx,view:this.view,phase:this.phase,phaseFr:PHASE_FR[this.phase],state:s});return;
+    }
     if (!this.phase) {
       // Pendant le chargement, MSFS peut signaler un avion immobile en l'air à une altitude non nulle.
       const plausible = !this.paused && Number.isFinite(s.alt) &&
@@ -560,6 +642,7 @@ class Copilot extends EventEmitter {
       const steady = plausible && this.prev && s.onGround === this.prev.onGround &&
         Math.abs(s.alt - this.prev.alt) < 200;
       if (this.settleMs > 0 ? !this._hold('init', steady, this.settleMs) : !plausible) {
+        this._monitorApproach(s,true);
         this.emit('view', { gsx: this.gsx, view: this.view, phase: null, phaseFr: 'En attente du simulateur', state: { ias: s.ias, alt: s.alt, agl: s.agl, vs: s.vs, gs: s.gs, onGround: s.onGround, title: s.title } });
         return;
       }
@@ -569,9 +652,10 @@ class Copilot extends EventEmitter {
     }
     if (!s.onGround) delete this.timers.hold_gnd;
     // temps réellement passé en vol (sert à reconnaître un vrai atterrissage)
-    if (!s.onGround && s.agl > 100 && s.ias > 80) this.flight.airMs = (this.flight.airMs || 0) + (this.prev && this.prev.t && s.t ? Math.min(2000, s.t - this.prev.t) : 250) * this.timeScale;
+    if (s.onGround===false && s.agl > 100 && s.ias > 80) this.flight.airMs = (this.flight.airMs || 0) + (Number.isFinite(this.prev?.t) && Number.isFinite(s.t) ? Math.max(0,Math.min(2000,s.t-this.prev.t)) : 250) * this.timeScale;
     this._maybeStartRotation(s);
     this._updatePhase(s);
+    this._monitorApproach(s);
     this.watchAutobrake(s);
     if (!this.paused && this.flight.descentArmed)
       this._engageManagedDescent().catch(e => this.log('Descente gérée : ' + e.message));
@@ -588,7 +672,9 @@ class Copilot extends EventEmitter {
     this.maybeDepartureApuOff().catch(e => this.log('APU départ : ' + e.message));
     if (!this.paused && this.flight.apuWantBleed && this.view.apuAvail && s.onGround && s.enginesRunning < 2) {
       this.flight.apuWantBleed = false;
-      if (!this.view.apuBleed) this.ac.set('apuBleed', 'on').then(() => this.say('APU available, APU bleed on', 'APU disponible, APU bleed ouvert'));
+      const flight=this.flight;
+      const valid=()=>this._phaseValid(flight,['PARKED','TAXI_OUT'],true)&&this.state.enginesRunning<2&&this.state.lv?.I_OH_ELEC_APU_START_U===1;
+      if (!this.view.apuBleed) this._confirmed('apuBleed', 'on',valid).then(ok=>ok?this.say('APU available, APU bleed on', 'APU disponible, APU bleed ouvert'):this.warn('Check APU bleed','APU bleed non confirmé.'));
       else this.say('APU available', 'APU disponible');
     }
     if (this.pending && this.pending.valid && !this.pending.valid()) this._cancelPending();
@@ -599,6 +685,14 @@ class Copilot extends EventEmitter {
     this.emit('view', { gsx: this.gsx, view: this.view, phase: this.phase, phaseFr: PHASE_FR[this.phase], state: {
       ias: s.ias, alt: s.alt, agl: s.agl, vs: s.vs, gs: s.gs, onGround: s.onGround, title: s.title,
     } });
+  }
+
+  _monitorApproach(s, inactive=false) {
+    const ctx={flight:this.flight,phase:this.phase,paused:this.paused||inactive||this.settings.approachMonitor===false,
+      landingFlaps:this.settings.landingFlaps,autobrakeLanding:this.settings.autobrakeLanding,atc:this.atcLat,atcAt:this.atcLatRecu};
+    const r=this.approachMonitor.update(s,ctx);
+    if(r?.callout){const x=r.callout;(x.kind==='warn'?this.warn:this.say).call(this,x.en,x.fr);}
+    if(r?.report){const {at,...fields}=r.report,k=JSON.stringify(fields);if(k!==this.approachReportKey){this.approachReportKey=k;this.emit('approach-monitor',r.report);}}
   }
 
   _initPhase(s) {
@@ -634,6 +728,7 @@ class Copilot extends EventEmitter {
   }
 
   _updatePhase(s) {
+    if(!this._freshState())return;
     const p = this.phase;
     const n1 = ((s.n1_1 || 0) + (s.n1_2 || 0)) / 2;
     switch (p) {
@@ -663,18 +758,20 @@ class Copilot extends EventEmitter {
         if ((s.agl < 4000 && s.vs < 0) || (this.view.flaps >= 1 && s.agl < 9000)) this._setPhase('APPROACH');
         else if (this._hold('crz2', Math.abs(s.vs) < 250 && s.alt > 9000, 60000)) this._setPhase('CRUISE');
         break;
-      case 'APPROACH':
-        if (s.onGround) this._groundAgain();
-        else if (this._hold('ga', s.vs > 1500 && s.agl > 100, 4000) && this.flight.minAgl !== undefined && s.agl > this.flight.minAgl + 300) {
-          this.warn('Go around', 'Remise des gaz : je repasse en montée.');
-          for (const k of ['posclimb', 'gearUpT', 'taxiLtOff', 'c1000', 'config1500', 'perfAppr', 'perfNextCheck', 'perfUnavailable', 'minAgl', 'fcuApprOffer', 'fcuApprEvidence']) delete this.flight[k];
-          this._setPhase('CLIMB');
+      case 'APPROACH': {
+        if (s.onGround===true) {delete this.timers.hold_ga;this._groundAgain();}
+        else if (s.onGround===false&&Number.isFinite(s.agl)&&Number.isFinite(s.vs)&&Number.isFinite(s.ias)) {
+          const low=this.flight.minAgl;
+          // Une remontée isolée ou un rebond n'est pas une remise des gaz.
+          const climbing=s.vs>800&&s.agl>100&&s.ias>90&&Number.isFinite(low)&&s.agl>low+250&&(low<2500||n1>50);
+          if(this._hold('ga',climbing,3000)){this._goAround(s);break;}
+          this.flight.minAgl=Math.min(low??1e9,s.agl);
         }
-        this.flight.minAgl = Math.min(this.flight.minAgl ?? 1e9, s.agl);
         break;
+      }
       case 'LANDING':
-        if (this._hold('slow', s.onGround && s.gs < 30, 3000)) this._setPhase('TAXI_IN');
-        if (!s.onGround && s.agl > 100) this._setPhase('CLIMB');
+        if (this._hold('slow', s.onGround===true && s.gs < 30, 3000)) this._setPhase('TAXI_IN');
+        else if (this._hold('ga',s.onGround===false&&s.agl>100&&s.vs>800&&s.ias>90,3000)) this._goAround(s);
         break;
       case 'TAXI_IN':
         if (s.enginesRunning === 0 && s.parkBrake) this._setPhase('PARKED');
@@ -710,12 +807,12 @@ class Copilot extends EventEmitter {
     if (p === 'DESCENT') this.info('Début de descente.');
     if (p === 'APPROACH') this.info('Approche : je surveille la configuration.');
     if (p === 'TAXI_IN' && a.flows && this.flight.realLanding) {
-      this.ask('after-landing-flow', 'After landing flow?', 'Je fais la procédure après atterrissage ?', { onYes: () => this.flowAfterLanding() });
+      this.ask('after-landing-flow', 'After landing flow?', 'Je fais la procédure après atterrissage ?', { valid:()=>this._freshState()&&this.phase==='TAXI_IN'&&this.state.onGround===true&&this.flight.realLanding, onYes: () => this.flowAfterLanding(false) });
     }
     if (p === 'PARKED') { delete this.flight.taxiLights; this.flight.taxiFlowDone = false; this.flight.beforePushDone = false; this.flight.apuDepDone = false; delete this.flight.apuTaxiOff; delete this.flight.apuTaxiPermission; delete this.flight.takeoffAutobrake; this.flight.pushSeen = false; this.flight.pushEnded = false; }
     if (p === 'PARKED' && old === 'TAXI_IN') this.atcLatDepartureSeen = false;
     if (p === 'PARKED' && old === 'TAXI_IN' && a.flows && this.flight.realLanding) {
-      this.ask('shutdown-flow', 'Shutdown flow?', 'Je fais la procédure d\'arrêt (seat belts, beacon, phares) ?', { onYes: () => this.flowShutdown() });
+      this.ask('shutdown-flow', 'Shutdown flow?', 'Je fais la procédure d\'arrêt (seat belts, beacon, phares) ?', { valid:()=>this._freshState()&&this.phase==='PARKED'&&this.state.onGround===true&&this.state.enginesRunning===0, onYes: () => this.flowShutdown() });
     }
   }
 
@@ -738,6 +835,7 @@ class Copilot extends EventEmitter {
   }
 
   _phaseLogic(s) {
+    if(!this._freshState())return;
     const v = this.view;
     const a = this.settings.auto;
     const p = this.phase;
@@ -768,17 +866,22 @@ class Copilot extends EventEmitter {
       }
       if (this.flight.gearUpT && this._since(this.flight.gearUpT) > 4000 && a.lights) {
         this.once('taxiLtOff', async () => {
-          await this.ac.set('noseLight', 'off');
-          await this.ac.set('rwyTurnoff', 'off');
-          if (a.spoilers) await this.ac.set('spoilers', 'retracted');
-          this.say('Nose and runway lights off, ground spoilers disarmed', 'Phares de roulage éteints, spoilers désarmés');
+          const flight=this.flight;
+          const valid=()=>this._phaseValid(flight,['CLIMB'],false)&&this.state.vs>0;
+          const nose=await this._confirmed('noseLight','off',valid);
+          const rwy=await this._confirmed('rwyTurnoff','off',valid);
+          const spoiler=a.spoilers?await this._confirmed('spoilers','retracted',valid):null;
+          if(!valid())return;
+          if(nose&&rwy)this.say('Nose and runway lights off','Phares de roulage vérifiés éteints.');
+          if(spoiler)this.say('Ground spoilers disarmed','Spoilers désarmés, position vérifiée.');
+          if(!nose||!rwy||a.spoilers&&!spoiler)this.warn('Check climb configuration','Vérifie les feux et spoilers non confirmés.');
         });
       }
       if (s.agl > 400 && s.vs > 0) {
         if (v.flaps >= 2 && s.ias >= this.settings.fSpeed) {
-          this.ask('flaps-1-up', 'Speed checked. Flaps one?', 'Vitesse F atteinte : volets 1 ?', { auto: a.flaps, valid: () => this.phase === 'CLIMB' && this.view.flaps >= 2, onYes: () => this.cmd('flaps 1') });
+          this.ask('flaps-1-up', 'Speed checked. Flaps one?', 'Vitesse F atteinte : volets 1 ?', { auto: a.flaps, valid: () => this._freshState() && this.phase === 'CLIMB' && this.view.flaps >= 2 && this.state.agl>400 && this.state.vs>0 && this.state.ias>=this.settings.fSpeed, onYes: () => this.cmd('flaps 1') });
         } else if (v.flaps === 1 && s.ias >= this.settings.sSpeed) {
-          this.ask('flaps-0-up', 'Speed checked. Flaps zero?', 'Vitesse S atteinte : volets 0 ?', { auto: a.flaps, valid: () => this.phase === 'CLIMB' && this.view.flaps === 1, onYes: () => this.cmd('flaps 0') });
+          this.ask('flaps-0-up', 'Speed checked. Flaps zero?', 'Vitesse S atteinte : volets 0 ?', { auto: a.flaps, valid: () => this._freshState() && this.phase === 'CLIMB' && this.view.flaps === 1 && this.state.agl>400 && this.state.vs>0 && this.state.ias>=this.settings.sSpeed, onYes: () => this.cmd('flaps 0') });
         }
       }
       if (this.crossed('alt', this.settings.transAlt, 1) && a.baro) {
@@ -792,7 +895,12 @@ class Copilot extends EventEmitter {
       }
       if (this.crossed('alt', 10000, 1)) {
         this.once('fl100up', async () => {
-          if (a.lights) { await this.ac.set('landingLights', 'retract'); this.say('Flight level one hundred, landing lights off', 'FL100 : phares d\'atterrissage rentrés'); }
+          const flight=this.flight,valid=()=>this._phaseValid(flight,['CLIMB','CRUISE'],false)&&this.state.alt>=10000;
+          if (a.lights) {
+            const ok=await this._confirmed('landingLights','retract',valid);
+            if(valid())ok?this.say('Flight level one hundred, landing lights off','FL100 : phares d’atterrissage vérifiés rentrés'):this.warn('Check landing lights','FL100 : phares non confirmés.');
+          }
+          if(!valid())return;
           this.ask('belts-off', 'Seat belts off?', 'J\'éteins les consignes ceinture ?', { auto: a.seatbelts, valid: () => this.phase === 'CLIMB' || this.phase === 'CRUISE', onYes: () => this.cmd('seatbelts off') });
         });
       }
@@ -814,9 +922,13 @@ class Copilot extends EventEmitter {
       }
       if (this.crossed('alt', 10000, -1)) {
         this.once('fl100dn', async () => {
-          if (a.lights) await this.ac.set('landingLights', 'on');
-          await this.ac.set('seatbelts', 'on');
-          this.say('Flight level one hundred, landing lights on, seat belts on', 'FL100 : phares allumés, consignes ceinture allumées');
+          const flight=this.flight,valid=()=>this._phaseValid(flight,['DESCENT','APPROACH'],false)&&this.state.alt<=10000;
+          const lights=a.lights?await this._confirmed('landingLights','on',valid):null;
+          const belts=await this._confirmed('seatbelts','on',valid);
+          if(!valid())return;
+          if(lights)this.say('Flight level one hundred, landing lights on','FL100 : phares allumés vérifiés.');
+          if(belts)this.say('Seat belts on','Consignes ceinture allumées vérifiées.');
+          if(a.lights&&!lights||!belts)this.warn('Check landing lights and signs','FL100 : vérifie les feux ou consignes non confirmés.');
         });
       }
     }
@@ -873,17 +985,17 @@ class Copilot extends EventEmitter {
   _approachConfig(s) {
     const v = this.view;
     const a = this.settings.auto;
-    const inAppr = () => this.phase === 'APPROACH';
+    const inAppr = () => this.phase === 'APPROACH' && this.state?.onGround===false;
     if (s.agl < 6500 && v.flaps === 0 && s.ias <= 225) {
-      this.ask('flaps-1-dn', 'Flaps one?', 'Volets 1 ?', { auto: a.flaps, valid: () => inAppr() && this.view.flaps === 0, onYes: () => this.cmd('flaps 1') });
+      this.ask('flaps-1-dn', 'Flaps one?', 'Volets 1 ?', { auto: a.flaps, valid: () => this._freshState() && inAppr() && this.view.flaps === 0 && this.state.agl<6500 && this.state.ias<=225, onYes: () => this.cmd('flaps 1') });
     } else if (s.agl < 5000 && v.flaps === 1 && s.ias <= 198) {
-      this.ask('flaps-2-dn', 'Flaps two?', 'Volets 2 ?', { auto: a.flaps, valid: () => inAppr() && this.view.flaps === 1, onYes: () => this.cmd('flaps 2') });
+      this.ask('flaps-2-dn', 'Flaps two?', 'Volets 2 ?', { auto: a.flaps, valid: () => this._freshState() && inAppr() && this.view.flaps === 1 && this.state.agl<5000 && this.state.ias<=198, onYes: () => this.cmd('flaps 2') });
     } else if (s.agl < 2500 && v.flaps >= 2 && v.gear === 'up') {
-      this.ask('gear-down', 'Gear down?', 'Je sors le train ?', { auto: a.gear, valid: () => inAppr() && this.view.gear === 'up', onYes: () => this.cmd('gear down') });
+      this.ask('gear-down', 'Gear down?', 'Je sors le train ?', { auto: a.gear, valid: () => this._freshState() && inAppr() && this.view.gear === 'up' && this.state.agl<2500 && this.view.flaps>=2, onYes: () => this.cmd('gear down') });
     } else if (v.gear === 'down' && v.flaps === 2 && s.ias <= 183) {
-      this.ask('flaps-3-dn', 'Flaps three?', 'Volets 3 ?', { auto: a.flaps, valid: () => inAppr() && this.view.flaps === 2, onYes: () => this.cmd('flaps 3') });
+      this.ask('flaps-3-dn', 'Flaps three?', 'Volets 3 ?', { auto: a.flaps, valid: () => this._freshState() && inAppr() && this.view.flaps === 2 && this.view.gear==='down' && this.state.ias<=183, onYes: () => this.cmd('flaps 3') });
     } else if (v.gear === 'down' && v.flaps === 3 && this.settings.landingFlaps === 'FULL' && s.ias <= 175) {
-      this.ask('flaps-full-dn', 'Flaps full?', 'Volets FULL ?', { auto: a.flaps, valid: () => inAppr() && this.view.flaps === 3, onYes: () => this.cmd('flaps FULL') });
+      this.ask('flaps-full-dn', 'Flaps full?', 'Volets FULL ?', { auto: a.flaps, valid: () => this._freshState() && inAppr() && this.view.flaps === 3 && this.view.gear==='down' && this.settings.landingFlaps==='FULL' && this.state.ias<=175, onYes: () => this.cmd('flaps FULL') });
     }
     if (s.agl > 1000 && s.agl <= 1500 && s.vs < 0 && !this.flight.config1500) {
       this.flight.config1500 = true;
@@ -891,15 +1003,7 @@ class Copilot extends EventEmitter {
       if (issues.length) this.warn('Landing configuration, ' + issues.map(([en]) => en).join(', '),
         'Vérifie la configuration avant mille pieds, ' + issues.map(([, fr]) => fr).join(', '));
     }
-    if (this.crossed('agl', 1000, -1)) {
-      this.once('c1000', () => {
-        const { landing, lever, noseGear, flaps, issues } = this.landingConfiguration(s);
-        this.log(`Configuration à 1000 ft | IAS=${s.ias ?? '—'} kt | levier=${lever ?? '—'} | train avant=${noseGear === null ? '—' : Math.round(noseGear * 100) + ' %'} | volets=${flaps ?? '—'}, attendu=${landing}`);
-        if (issues.length) this.warn('One thousand, ' + issues.map(([en]) => en).join(', '),
-          '1000 pieds, ' + issues.map(([, fr]) => fr).join(', '));
-        else this.say('One thousand, configuration checked', '1000 pieds, train et volets vérifiés');
-      });
-    }
+
   }
 
   landingConfiguration(s) {
@@ -922,6 +1026,7 @@ class Copilot extends EventEmitter {
     const screen = mcdu.parseScreen(xml);
     this.mcduScreen = screen;
     if (!screen) return;
+    if(!this.paused&&this.settings.approachMonitor!==false)this.approachMonitor.observeMcdu(screen,{flight:this.flight,atc:this.atcLat,atcAt:this.atcLatRecu});
     const onFpln = mcdu.isFlightPlanPage(screen);
     this.mcduInfo.onFpln = onFpln;
     if (onFpln) {
@@ -1107,7 +1212,7 @@ class Copilot extends EventEmitter {
         // case décochée : il n'y touche pas, il te le rappelle une seule fois (comme un PM)
         this.once('appr-remind', () => this.say('Decel, approach phase', 'Point de décélération : pense à activer la phase d\'approche (je n\'y touche pas).'));
       } else if (near) {
-        this.ask('appr-phase', 'Activate approach phase?', 'J\'active la phase d\'approche sur le MCDU ?', { auto: a.approachPhase, valid: () => !this.flight.apprActivated && !s.onGround, onYes: () => this.activateApproachPhase() });
+        this.ask('appr-phase', 'Activate approach phase?', 'J\'active la phase d\'approche sur le MCDU ?', { auto: a.approachPhase, valid: () => this._freshState() && !this.flight.apprActivated && this.state.onGround===false && ['DESCENT','APPROACH'].includes(this.phase), onYes: () => this.activateApproachPhase() });
       }
     }
   }
@@ -1212,12 +1317,17 @@ class Copilot extends EventEmitter {
 
   async activateApproachPhase() {
     if (this.flight.apprActivated || this.flight.apprActivating) return;
-    this.flight.apprActivating = true;
-    while (this.busy) await wait(200);
+    const flight=this.flight, revision=flight.approachRevision||0;
+    const valid=()=>this.flight===flight&&(flight.approachRevision||0)===revision&&this._freshState()&&this.state.onGround===false&&['DESCENT','APPROACH'].includes(this.phase);
+    if(!valid())return;
+    flight.apprActivating = true;
+    while (this.busy&&valid()) await wait(200);
+    if(!valid()){flight.apprActivating=false;return;}
     this.busy = true;
     try {
       await this.ac.mcduKey('PERF');
       await wait(800);
+      if(!valid())return;
       let lsk = mcdu.findLsk(this.mcduScreen, 'ACTIVATE');
       if (!lsk) {
         this.warn('Unable to activate approach phase', 'Je ne trouve pas « ACTIVATE APPR PHASE » sur la page PERF. Fais-le toi-même.');
@@ -1225,17 +1335,19 @@ class Copilot extends EventEmitter {
       }
       await this.ac.mcduKey(lsk);
       await wait(800);
+      if(!valid())return;
       lsk = mcdu.findLsk(this.mcduScreen, 'CONFIRM');
       if (lsk) {
         await this.ac.mcduKey(lsk);
         await wait(800);
       }
-      this.flight.apprActivated = true;
+      if(!valid())return;
+      flight.apprActivated = true;
       this.say('Approach phase activated', 'Phase d\'approche activée');
       await this.ac.mcduKey('FPLN');
     } finally {
       this.busy = false;
-      this.flight.apprActivating = false;
+      flight.apprActivating = false;
     }
   }
 
@@ -1295,16 +1407,21 @@ class Copilot extends EventEmitter {
   // Jamais pendant le plein : avec des passagers à bord, la ceinture reste éteinte tant que l'avitaillement dure.
   // Au départ : APU démarré avant la mise en route (fin d'embarquement ou repoussage), puis APU bleed.
   departureApu() {
-    if (this.flight.apuDepDone || !this.state || !this.state.onGround || this.state.enginesRunning > 0) return;
+    if (this.flight.apuDepDone || !this._freshState() || this.state.onGround!==true || this.state.enginesRunning!==0) return;
     this.flight.apuDepDone = true;
     if (this.view.apuAvail || this.view.apuMaster) { this.flight.apuWantBleed = true; return; }
+    const flight=this.flight;
+    const valid=()=>this._phaseValid(flight,['PARKED','TAXI_OUT'],true)&&this.state.enginesRunning===0&&!this.view.apuAvail;
     this.ask('apu-dep', 'APU start?', 'Je démarre l\'APU pour la mise en route ?', {
-      auto: this.settings.auto.apuDeparture, valid: () => this.state && this.state.onGround && this.state.enginesRunning === 0 && !this.view.apuAvail,
-      onYes: async () => { this.flight.apuWantBleed = true; await this.cmd('apu start'); },
+      auto: this.settings.auto.apuDeparture, valid,
+      onYes: async () => { if(!valid())return;flight.apuWantBleed=true;if(!await this._apuStart(valid))this.warn('Check APU','APU : démarrage non confirmé, vérifie le système.'); },
     });
   }
 
   async beforePushback(why) {
+    const flight=this.flight;
+    const valid=()=>this._phaseValid(flight,['PARKED','TAXI_OUT'],true);
+    if(!valid())return;
     this.departureApu();
     if (!this._requiresDepartureAudio() && !this.flight.depBaro && this.state && this.state.slp > 900) {
       const aq = this.atcLat && Number(this.atcLat.depQnh);
@@ -1316,23 +1433,72 @@ class Copilot extends EventEmitter {
     if (this.gsx && (this.gsx.refueling === 4 || this.gsx.refueling === 5)) {
       this.info(`${why}. L'avitaillement n'est pas fini : je laisse la ceinture éteinte pour l'instant.`);
     } else if (!this.view.seatbelts) {
-      if (this.settings.auto.seatbelts) { await this.ac.set('seatbelts', 'on'); done.push('seat belts on'); }
+      if (this.settings.auto.seatbelts) {
+        const noFuel=()=>valid()&&![4,5].includes(this.gsx?.refueling);
+        if(await this._confirmed('seatbelts','on',noFuel))done.push('seat belts on');
+        else if(noFuel())this.warn('Check seat belts','Consigne ceinture non confirmée.');
+      }
       else {
         // case « Consignes ceinture » décochée : il demande au lieu de le faire tout seul
         this.ask('belts-on-ground', 'Seat belts on?', 'J\'allume les consignes ceinture avant le départ ?', {
-          auto: false, valid: () => !this.view.seatbelts && this.state && this.state.onGround, onYes: () => this.cmd('seatbelts on'),
+          auto: false, valid: () => valid()&&!this.view.seatbelts&&![4,5].includes(this.gsx?.refueling), onYes: () => this.cmd('seatbelts on'),
         });
       }
     }
-    if (!this.view.beacon && this.settings.auto.lights) { await this.ac.set('beacon', 'on'); done.push('beacon on'); }
+    if (!this.view.beacon && this.settings.auto.lights) {
+      if(await this._confirmed('beacon','on',valid))done.push('beacon on');
+      else if(valid())this.warn('Check beacon','Beacon non confirmé.');
+    }
+    if(!valid())return;
     const en = done.length ? done.join(', ') : 'checked';
     this.say(`${why.startsWith('GSX') ? 'Pushback requested, ' : 'Before start, '}${en}`, `${why}${done.length ? ' : ' + done.map((d) => d === 'seat belts on' ? 'ceinture allumée' : 'beacon allumé').join(', ') : ''}`);
   }
 
   // ---------- procédures (flows) ----------
+  async _confirmed(key,name,valid=()=>this._freshState()) {
+    if(!valid())return false;
+    try {
+      if(typeof this.ac.setVerified!=='function')return false;
+      const ok=await this.ac.setVerified(key,name,valid);
+      if(!ok&&valid())this.log('Position non confirmée : '+key+' → '+name);
+      return ok&&valid();
+    }catch(e){this.log('Commande '+key+' : '+e.message);return false;}
+  }
+
+  _phaseValid(flight, phases, grounded) {
+    return this.flight===flight&&this._freshState()&&phases.includes(this.phase)&&
+      this.state.onGround===grounded;
+  }
+
+  async _apuStart(valid, manual=false) {
+    const flight=this.flight;
+    if(flight.apuStartPending||!valid())return false;
+    flight.apuStartPending=true;
+    try {
+      const master=()=>this.ac.read('S_OH_ELEC_APU_MASTER'), available=()=>this.ac.read('I_OH_ELEC_APU_START_U');
+      const [m,a]=await Promise.all([master(),available()]);
+      if(!valid()||![0,1].includes(m)||![0,1].includes(a))return false;
+      if(a===1)return true; // déjà disponible : ne rien actionner
+      if(m===1&&!manual)return false; // déjà en préparation ou démarrage, ne pas basculer le bouton
+      if(m===0&&!await this._confirmed('apuMaster','on',valid))return false;
+      if(!valid())return false;
+      await wait(3000);
+      if(!valid()||await master()!==1)return false;
+      const now=await available();
+      if(!valid()||![0,1].includes(now))return false;
+      if(now===1)return true;
+      if(flight.apuStartSent&&m===1)return false; // même si le pilote répète l'ordre pendant le démarrage
+      flight.apuStartSent=true;
+      const sent=await this.ac.pulse('apuStart');
+      if(sent&&valid())this.say('APU start command sent','Commande de démarrage APU envoyée ; disponibilité à vérifier.');
+      return !!sent;
+    }finally{flight.apuStartPending=false;}
+  }
+
   async departureTaxiLights(manual = false) {
-    const ready = this.state?.onGround && this.state.enginesRunning > 0 && !this.paused &&
-      ['PARKED', 'TAXI_OUT'].includes(this.phase) && !this._gsxPushing();
+    const flight=this.flight;
+    const valid=()=>this._phaseValid(flight,['PARKED','TAXI_OUT'],true)&&this.state.enginesRunning>0&&!this._gsxPushing();
+    const ready=valid();
     if (!ready) {
       if (manual) this.info('Feux de roulage disponibles au départ, moteur en marche et repoussage terminé.');
       return;
@@ -1342,8 +1508,8 @@ class Copilot extends EventEmitter {
     const action = { pending: true };
     this.flight.taxiLights = action;
     try {
-      const nose = await this.ac.set('noseLight', 'taxi');
-      const turnoff = await this.ac.set('rwyTurnoff', 'on');
+      const nose = await this._confirmed('noseLight', 'taxi',valid);
+      const turnoff = await this._confirmed('rwyTurnoff', 'on',valid);
       if (nose && turnoff) this.info('Feux de roulage : NOSE sur TAXI, RWY TURN OFF allumés.');
       else this.warn('Check taxi lights', 'Vérifie les feux de roulage sur l’overhead.');
     } finally { action.pending = false; }
@@ -1412,19 +1578,28 @@ class Copilot extends EventEmitter {
   }
 
   async flowTaxi() {
-    if (!this.view.seatbelts) await this.ac.set('seatbelts', 'on');
-    this.log('Après démarrage : volets inchangés, configuration PERF de ce vol à sélectionner par le pilote.');
-    await this.ac.set('spoilers', 'armed');
     const flight = this.flight;
+    const valid=()=>this._phaseValid(flight,['PARKED','TAXI_OUT'],true)&&this.state.enginesRunning>0&&!this._gsxPushing();
+    if(!valid()||flight.taxiFlowPending)return false;
+    flight.taxiFlowPending=true;
+    try {
+    if (![4,5].includes(this.gsx?.refueling)&&!this.view.seatbelts) await this._confirmed('seatbelts', 'on',valid);
+    this.log('Après démarrage : volets inchangés, configuration PERF de ce vol à sélectionner par le pilote.');
+    const spoilers=await this._confirmed('spoilers', 'armed',valid);
     const deferred = this._requiresDepartureAudio();
-    const ab = !deferred && await this.confirmAutobrake('MAX', () => this.flight === flight &&
-      !this._requiresDepartureAudio() && !this.paused && this.state?.onGround === true);
+    const ab = valid() && !deferred && await this.confirmAutobrake('MAX', () => valid() &&
+      !this._requiresDepartureAudio() && this.state.ias<35);
     if (deferred) this.log('Autobrake MAX : armement réservé à la demande de décollage ATC LAT.');
     // Avec l'ATC LAT, le roulage autorisé déclenche l'arrêt, même si le flow a été fait plus tôt.
     // Sans cette liaison, conserver le flow après démarrage comme déclencheur.
     if (this.atc !== 'atclat' && !this.atcLatDepartureSeen && this.settings.auto.apuDeparture)
       await this.departureApuOff(() => this.settings.auto.apuDeparture && this.atc !== 'atclat' && !this.atcLatDepartureSeen);
-    this.say(`Ground spoilers armed${ab ? ', autobrake max confirmed' : ''}. Set takeoff flaps after performance.`, `Spoilers armés${ab ? ', autobrake MAX confirmé' : ''}. Volets inchangés : après ta PERF, sélectionne-les ou donne-moi la position voulue.`);
+    if(!valid())return false;
+    if(!spoilers)this.warn('Check ground spoilers','Spoilers non confirmés : vérifie la position.');
+    this.say(`${spoilers?'Ground spoilers armed':'Check spoilers'}${ab ? ', autobrake max confirmed' : ''}. Set takeoff flaps after performance.`, `${spoilers?'Spoilers armés':'Spoilers à vérifier'}${ab ? ', autobrake MAX confirmé' : ''}. Volets inchangés : après ta PERF, sélectionne-les ou donne-moi la position voulue.`);
+    flight.taxiFlowDone=true;
+    return spoilers;
+    }finally{flight.taxiFlowPending=false;}
   }
 
   // LAT envoie la réponse Tour à la demande prêt au départ : maintien avant piste ou autorisation.
@@ -1463,7 +1638,7 @@ class Copilot extends EventEmitter {
   }
 
   lineupLightsReady(mode, flight) {
-    if (this.flight !== flight || this.paused || this.state?.onGround !== true || this._gsxPushing()) return false;
+    if (this.flight !== flight || !this._freshState() || this.state?.onGround !== true || this._gsxPushing()) return false;
     if (mode === 'manual') return ['PARKED', 'TAXI_OUT', 'TAKEOFF'].includes(this.phase);
     return this.state.enginesRunning >= 2 && this.settings.auto.lights &&
       (mode === 'roll' ? this.phase === 'TAKEOFF' : ['TAXI_OUT', 'TAKEOFF'].includes(this.phase));
@@ -1473,7 +1648,7 @@ class Copilot extends EventEmitter {
     const st = this.atcLat, last = st?.lastAtc;
     if (this.atc !== 'atclat' || this.phase !== 'TAXI_OUT' || !this.lineupLightsReady('clearance', this.flight) ||
         st?.phase !== 'takeoff' || !st.plan?.callsign || !st.depRwy || !Number.isFinite(last?.at) ||
-        Date.now() - last.at < 0 || Date.now() - last.at > 90000 ||
+        Date.now() - last.at < 0 || Date.now() - last.at > 90000 || this.takeoffAutobrakeCancelledAt===last.at ||
         !/(?:autoris[eé](?: au)? d[eé]collage|cleared for takeoff)/i.test(last.text || '') ||
         Date.now() < (this.atcBusyUntil || 0)) return;
     const token = clearancePlanKey(st) + '/' + last.at;
@@ -1502,6 +1677,10 @@ class Copilot extends EventEmitter {
       if (!this.lineupLightsReady(mode, flight)) return false;
       const matches = (v, target) => Number.isFinite(v) && Math.round(v) === target;
       const wrong = expected.filter((x, i) => !matches(values[i], x.target));
+      if(values.some(v=>!Number.isFinite(v)||v<0||v>2)){
+        this.warn('Check takeoff lights','Feux de décollage : lecture incomplète, vérifie le panneau supérieur.');
+        return false;
+      }
       if (!wrong.length) {
         if (mode === 'manual') this.say('Takeoff lights checked', 'Feux de décollage vérifiés.');
         return true;
@@ -1536,27 +1715,42 @@ class Copilot extends EventEmitter {
     finally { delete flight.lineUpLightsPending; }
   }
 
-  async flowAfterLanding() {
-    await this.ac.set('flaps', '0');
-    await this.ac.set('spoilers', 'retracted');
-    await this.ac.set('strobe', 'auto');
-    await this.ac.set('landingLights', 'retract');
-    await this.ac.set('noseLight', 'taxi');
-    if (this.settings.apuAfterLanding) {
-      await this.ac.set('apuMaster', 'on');
-      await wait(3000);
-      await this.ac.pulse('apuStart');
-    }
-    this.say('After landing flow complete', 'Volets rentrés, spoilers désarmés, strobes en AUTO, phares rentrés' + (this.settings.apuAfterLanding ? ', APU en démarrage' : ''));
+  async flowAfterLanding(manual=true) {
+    const flight=this.flight;
+    const valid=()=>this._phaseValid(flight,manual?['LANDING','TAXI_IN','PARKED']:['TAXI_IN'],true)&&
+      Number.isFinite(this.state.gs)&&this.state.gs<30&&(manual||flight.realLanding===true);
+    if(!valid()||flight.afterLandingPending)return false;
+    flight.afterLandingPending=true;
+    const outcomes=[];
+    try {
+      for(const [k,v] of [['flaps','0'],['spoilers','retracted'],['strobe','auto'],['landingLights','retract'],['noseLight','taxi']]){
+        if(!valid())return false;outcomes.push(await this._confirmed(k,v,valid));
+      }
+      if(this.settings.apuAfterLanding&&valid()){
+        const a=await this._apuStart(valid,false);
+        if(!a&&valid())this.info('APU : état ou démarrage à vérifier.');
+      }
+      if(!valid())return false;
+      if(outcomes.every(Boolean))this.say('After landing flow complete','Procédure après atterrissage : volets, spoilers et phares vérifiés.');
+      else this.warn('Check after landing flow','Procédure après atterrissage incomplète : vérifie les commandes.');
+      return outcomes.every(Boolean);
+    }finally{flight.afterLandingPending=false;}
   }
 
   async flowShutdown() {
-    await this.ac.set('seatbelts', 'off');
-    await this.ac.set('beacon', 'off');
-    await this.ac.set('noseLight', 'off');
-    await this.ac.set('rwyTurnoff', 'off');
-    await this.ac.set('strobe', 'off');
-    this.say('Shutdown flow complete', 'Consignes ceinture et beacon éteints, phares éteints');
+    const flight=this.flight;
+    const valid=()=>this._phaseValid(flight,['PARKED'],true)&&this.state.enginesRunning===0&&this.state.gs<1.5&&this.state.parkBrake===true;
+    if(!valid()||flight.shutdownPending)return false;
+    flight.shutdownPending=true;
+    try {
+      const outcomes=[];
+      for(const [k,v] of [['seatbelts','off'],['beacon','off'],['noseLight','off'],['rwyTurnoff','off'],['strobe','off']]){
+        if(!valid())return false;outcomes.push(await this._confirmed(k,v,valid));
+      }
+      if(valid()&&outcomes.every(Boolean)){this.say('Shutdown flow complete','Consignes ceinture et beacon éteints, phares vérifiés.');return true;}
+      if(valid())this.warn('Check shutdown flow','Procédure arrêt incomplète : vérifie les commandes.');
+      return false;
+    }finally{flight.shutdownPending=false;}
   }
 
   // ---------- ordres du pilote (boutons ou voix) ----------
@@ -1565,41 +1759,57 @@ class Copilot extends EventEmitter {
     this.log(`Ordre : ${c}`);
     const fm = c.match(/^flaps (0|1|2|3|full|zero|one|two|three)$/);
     const map = { zero: '0', one: '1', two: '2', three: '3', full: 'FULL' };
-    if (c === 'yes' || c === 'affirm' || c === 'oui' || c === 'go ahead') return this.pending ? this.answer(true) : this.checklistAnswer();
-    if (c === 'checked' || c === 'check') return this.checklist ? this.checklistAnswer() : this.pending ? this.answer(true) : null;
+    if (checklistRunner.command(this,c)) return;
+    if (c === 'yes' || c === 'affirm' || c === 'oui' || c === 'go ahead') { if(this.checklist&&this.pending){this.info('Checklist en cours : utilise le bouton Oui pour confirmer le geste.');return null;} return this.pending?this.answer(true):null; }
+    if (c === 'checked' || c === 'check') return null;
     if (c === 'no' || c === 'negative' || c === 'non' || c === 'standby') return this.pending ? this.answer(false) : null;
     if (c === 'gear up') {
       if (!this.state || this.state.onGround) {
         return this.warn('Unable, on ground', 'Je ne rentre pas le train au sol.');
       }
-      await this.ac.set('gear', 'up');
+      const flight=this.flight,valid=()=>this.flight===flight&&this._freshState()&&this.state.onGround===false;
+      if(!await this._confirmed('gear','up',valid))return this.warn('Check gear lever','Levier de train non confirmé.');
       this.flight.gearUpT = Date.now();
-      return this.say('Gear up', 'Train rentré');
+      return this.say('Gear lever up', 'Levier du train sur UP vérifié');
     }
     if (c === 'gear down') {
-      await this.ac.set('gear', 'down');
-      this.say('Gear down', 'Train sorti');
-      if (this.phase === 'APPROACH' || this.phase === 'DESCENT') {
+      const flight=this.flight, revision=flight.approachRevision||0;
+      const valid=()=>this.flight===flight&&(flight.approachRevision||0)===revision&&this._freshState();
+      if(!await this._confirmed('gear','down',valid))return this.warn('Check gear lever','Levier du train non confirmé.');
+      this.say('Gear lever down','Levier du train sur DOWN vérifié.');
+      const inApproach=()=>valid()&&this.state.onGround===false&&['DESCENT','APPROACH'].includes(this.phase);
+      if (inApproach()) {
         await wait(1500);
-        if (this.settings.auto.spoilers) await this.ac.set('spoilers', 'armed');
-        const ab = this.settings.autobrakeLanding;
-        const armed = ab && ab !== 'OFF' ? await this.confirmAutobrake(ab) : false;
-        if (this.settings.auto.lights) { await this.ac.set('noseLight', 'takeoff'); await this.ac.set('rwyTurnoff', 'on'); }
-        this.say(`Ground spoilers armed${armed ? `, autobrake ${ab === 'LO' ? 'low' : ab === 'MED' ? 'medium' : 'max'}` : ''}`, `Spoilers armés${armed ? `, autobrake ${ab} confirmé` : ''}`);
+        if(!inApproach())return;
+        const spoilers=this.settings.auto.spoilers&&await this._confirmed('spoilers','armed',inApproach);
+        const ab=this.settings.autobrakeLanding;
+        const armed=ab&&ab!=='OFF'&&inApproach()?await this.confirmAutobrake(ab,inApproach):false;
+        if(this.settings.auto.lights&&inApproach()){await this._confirmed('noseLight','takeoff',inApproach);await this._confirmed('rwyTurnoff','on',inApproach);}
+        if(inApproach()&&spoilers)this.say('Ground spoilers armed','Spoilers armés vérifiés.');
+        if(inApproach()&&armed)this.say('Autobrake '+ab+' confirmed','Autobrake '+ab+' confirmé.');
       }
       return;
     }
     if (fm) {
       const name = map[fm[1]] || fm[1].toUpperCase();
-      await this.ac.set('flaps', name === 'full' ? 'FULL' : name);
-      return this.say(`Flaps ${FLAP_WORDS[name] || name}`, `Volets ${name}`);
+      const flight=this.flight, revision=flight.approachRevision||0;
+      const valid=()=>this.flight===flight&&(flight.approachRevision||0)===revision&&this._freshState();
+      if(!await this._confirmed('flaps',name,valid))return this.warn('Check flap lever','Position du sélecteur volets non confirmée.');
+      return this.say(`Flaps ${FLAP_WORDS[name] || name}`, `Sélecteur volets ${name} vérifié`);
     }
-    if (c === 'spoilers arm' || c === 'arm spoilers' || c === 'speedbrake arm') { await this.ac.set('spoilers', 'armed'); return this.say('Ground spoilers armed', 'Spoilers armés'); }
-    if (c === 'spoilers disarm' || c === 'disarm spoilers') { await this.ac.set('spoilers', 'retracted'); return this.say('Ground spoilers disarmed', 'Spoilers désarmés'); }
-    if (c === 'landing lights on') { await this.ac.set('landingLights', 'on'); return this.say('Landing lights on', 'Phares d\'atterrissage allumés'); }
-    if (c === 'landing lights off') { await this.ac.set('landingLights', 'retract'); return this.say('Landing lights off', 'Phares d\'atterrissage rentrés'); }
-    if (c === 'seatbelts on' || c === 'seat belts on') { await this.ac.set('seatbelts', 'on'); return this.say('Seat belts on', 'Consignes ceinture allumées'); }
-    if (c === 'seatbelts off' || c === 'seat belts off') { await this.ac.set('seatbelts', 'off'); return this.say('Seat belts off', 'Consignes ceinture éteintes'); }
+    const simple=[
+      [['spoilers arm','arm spoilers','speedbrake arm'],'spoilers','armed','Ground spoilers armed','Spoilers armés'],
+      [['spoilers disarm','disarm spoilers'],'spoilers','retracted','Ground spoilers disarmed','Spoilers désarmés'],
+      [['landing lights on'],'landingLights','on','Landing lights on','Phares d’atterrissage allumés'],
+      [['landing lights off'],'landingLights','retract','Landing lights off','Phares d’atterrissage rentrés'],
+      [['seatbelts on','seat belts on'],'seatbelts','on','Seat belts on','Consignes ceinture allumées'],
+      [['seatbelts off','seat belts off'],'seatbelts','off','Seat belts off','Consignes ceinture éteintes'],
+    ].find(x=>x[0].includes(c));
+    if(simple){
+      const [,key,value,en,fr]=simple,flight=this.flight;
+      if(await this._confirmed(key,value,()=>this.flight===flight&&this._freshState()))return this.say(en,fr+' vérifiés.');
+      return this.warn('Check the control','Position non confirmée : '+fr+'.');
+    }
     if (c === 'set standard' || c === 'standard') { await this.ac.setBaroStd(true, this.baroSide()); return this.say('Standard set', this.baroSide() === 'fo' ? 'STD affiché de mon côté' : 'Altimètres en STD'); }
     if (c === 'set qnh' || c === 'qnh') {
       const aq = this.atcLat && Number(this.state && this.state.agl < 3000 && this.phase && /DESCENT|APPROACH|LANDING|TAXI_IN/.test(this.phase) ? this.atcLat.arrQnh : this.atcLat.depQnh);
@@ -1607,8 +1817,19 @@ class Copilot extends EventEmitter {
       const ok = await this.ac.setQnh(q, this.baroSide());
       return this.say(ok ? `QNH ${spellDigits(q)} set` : 'Check altimeter setting', ok ? `QNH ${q} affiché` : `QNH ${q} : vérifie l'affichage`);
     }
-    if (c === 'apu start') { await this.ac.set('apuMaster', 'on'); await wait(3000); await this.ac.pulse('apuStart'); return this.say('APU starting', 'APU en démarrage'); }
-    if (c === 'apu off') { await this.ac.set('apuBleed', 'off'); await wait(1500); await this.ac.set('apuMaster', 'off'); return this.say('APU off', 'APU coupé'); }
+    if (c === 'apu start') {
+      const flight=this.flight,valid=()=>this.flight===flight&&this._freshState();
+      if(!await this._apuStart(valid,true))this.warn('Check APU','Démarrage APU non confirmé.');
+      return;
+    }
+    if (c === 'apu off') {
+      const flight=this.flight,valid=()=>this.flight===flight&&this._freshState();
+      if(!await this._confirmed('apuBleed','off',valid))return this.warn('Check APU bleed','Arrêt BLEED non confirmé.');
+      await wait(1500);
+      if(!valid()||!await this._confirmed('apuMaster','off',valid))return this.warn('Check APU master','APU MASTER non confirmé.');
+      delete flight.apuStartSent;
+      return this.say('APU off','APU BLEED et MASTER vérifiés sur OFF');
+    }
     if (c === 'autobrake low' || c === 'autobrake lo') { if (await this.confirmAutobrake('LO')) return this.say('Autobrake low', 'Autobrake LO confirmé'); return; }
     if (c === 'autobrake medium' || c === 'autobrake med') { if (await this.confirmAutobrake('MED')) return this.say('Autobrake medium', 'Autobrake MED confirmé'); return; }
     if (c === 'autobrake max') { if (await this.confirmAutobrake('MAX')) return this.say('Autobrake max', 'Autobrake MAX confirmé'); return; }
@@ -1664,56 +1885,10 @@ class Copilot extends EventEmitter {
     if (ok) this.crossCheckBaro('qnh', q);
   }
 
-  startChecklist(id) {
-    const def = CHECKLISTS.find((x) => x.id === id);
-    if (!def) return;
-    this.checklist = { id, name: def.name, index: 0, results: def.items.map(() => null), strike: false };
-    this.say(`${def.name} checklist`, `Checklist ${def.name}`, 'info');
-    this._challenge();
-  }
-
-  _challenge() {
-    const cl = this.checklist;
-    const def = CHECKLISTS.find((x) => x.id === cl.id);
-    const item = def.items[cl.index];
-    this.say(`${item.c}?`, `Réponse attendue : ${item.r}`, 'checklist');
-    this.emit('checklist', this._checklistPublic());
-  }
-
-  _checklistPublic() {
-    const cl = this.checklist;
-    if (!cl) return null;
-    const def = CHECKLISTS.find((x) => x.id === cl.id);
-    return { id: cl.id, name: cl.name, index: cl.index, items: def.items.map((it, i) => ({ c: it.c, r: it.r, result: cl.results[i], canCheck: !!it.check })) };
-  }
-
-  checklistAnswer() {
-    const cl = this.checklist;
-    if (!cl) return;
-    const def = CHECKLISTS.find((x) => x.id === cl.id);
-    const item = def.items[cl.index];
-    if (item.check && !cl.strike) {
-      let ok = true;
-      try { ok = item.check(this.view); } catch { ok = true; }
-      if (!ok) {
-        cl.strike = true;
-        cl.results[cl.index] = 'warn';
-        this.warn(`${item.c}: check ${item.r.toLowerCase()}`, `${item.c} : je ne vois pas « ${item.r} ». Vérifie, puis réponds « Checked » à nouveau.`);
-        this.emit('checklist', this._checklistPublic());
-        return;
-      }
-    }
-    cl.results[cl.index] = cl.strike ? 'forced' : 'ok';
-    cl.strike = false;
-    cl.index++;
-    if (cl.index >= def.items.length) {
-      this.say(`${def.name} checklist complete`, `Checklist ${def.name} terminée`, 'info');
-      this.emit('checklist', { ...this._checklistPublic(), done: true });
-      this.checklist = null;
-      return;
-    }
-    this._challenge();
-  }
+  startChecklist(id) { return checklistRunner.start(this,id); }
+  _challenge() { return checklistRunner.challenge(this); }
+  _checklistPublic() { return checklistRunner.state(this); }
+  checklistAnswer(input) { return checklistRunner.answer(this,input); }
 
   // Annuler le vol (bouton) : le copilote oublie tout le vol en cours (phase, questions, gestes prévus,
   // checklist, infos du MCDU) et repart comme au démarrage, en attendant un simu stable.
@@ -1740,18 +1915,14 @@ class Copilot extends EventEmitter {
     this.atcHandledStep = st && st.stepOffer ? st.stepOffer.fl : undefined;
     this.atcBusyUntil = 0;
     this.autobrakeWatch = null;
+    this.approachMonitor.reset();this._monitorApproach(this.state,true);
     this.log('--- Vol annulé : le copilote repart de zéro ---');
     this.emit('phase', { phase: null, phaseFr: 'En attente du simulateur' });
     this.emit('view', { gsx: this.gsx, view: this.view, phase: null, phaseFr: 'En attente du simulateur', state: this.state ? { ias: this.state.ias, alt: this.state.alt, agl: this.state.agl, vs: this.state.vs, gs: this.state.gs, onGround: this.state.onGround, title: this.state.title } : {} });
     return true;
   }
 
-  stopChecklist() {
-    if (!this.checklist) return;
-    this.checklist = null;
-    this.emit('checklist', null);
-    this.info('Checklist interrompue.');
-  }
+  stopChecklist() { return checklistRunner.stop(this); }
 }
 
 module.exports = { Copilot, DEFAULT_SETTINGS, PHASES, PHASE_FR, CHECKLISTS, mergeSettings };

@@ -1,5 +1,5 @@
 'use strict';
-// Reconnaissance vocale hors ligne (Vosk, modèle anglais) limitée aux ordres du copilote.
+// Reconnaissance hors ligne limitée aux ordres et aux réponses de checklist anglais.
 window.CopiloteVoice = (() => {
   // phrase prononcée → ordre envoyé au copilote
   const PHRASES = {
@@ -24,6 +24,18 @@ window.CopiloteVoice = (() => {
     'no': 'no', 'negative': 'no', 'standby': 'no',
   };
 
+  // Réponses autonomes et non ambiguës : la ligne active décide de leur validité.
+  // Les commandes explicites (« gear up », « set standard ») restent des ordres distincts.
+  const RESPONSES = new Set([
+    'completed', 'complete', 'removed', 'on auto', 'on', 'auto', 'nav', 'navigation',
+    'checked', 'set', 'set both', 'both set', 'closed', 'idle', 'as required', 'zero',
+    'confirmed', 'config set', 'configuration set', 'takeoff no blue', 'take off no blue',
+    'no blue', 'advised', 'ta ra', 't a r a', 'up', 'retracted', 'standard',
+    'qnh set', 'q n h set', 'landing no blue', 'down', 'landing config', 'landing configuration',
+    'armed', 'disarmed', 'start', 'started', 'off', 'confirm manually',
+  ]);
+  const grammar = JSON.stringify([...new Set([...Object.keys(PHRASES), ...RESPONSES]), '[unk]']);
+
   let model = null;
   let rec = null;
   let stream = null;
@@ -31,6 +43,46 @@ window.CopiloteVoice = (() => {
   let node = null;
   let listeningUntil = 0;
   let continuous = false;
+  let checklistToken = null;
+  let speaking = false;
+  let resumeAt = 0;
+  const listening = () => !speaking && Date.now() >= resumeAt && (continuous || Date.now() < listeningUntil);
+
+  // Supprimer l'ancien recognizer invalide ses résultats déjà en file d'attente et ses
+  // hypothèses partielles. Le modèle reste chargé. Nouvelle instance lors de chaque
+  // question de checklist, début de PTT ou reprise après synthèse vocale.
+  function clearRecognizer() {
+    const old = rec; rec = null;
+    try { old?.remove(); } catch {}
+  }
+  function replaceRecognizer() {
+    clearRecognizer();
+    if (!audioCtx || !model || speaking) return;
+    const capturedToken = checklistToken;
+    const active = new model.KaldiRecognizer(audioCtx.sampleRate, grammar);
+    rec = active;
+    active.on('result', m => {
+      if (rec !== active || !listening() || capturedToken !== checklistToken) return;
+      handleText(m.result && m.result.text, capturedToken);
+    });
+  }
+  function setChecklistContext(value) {
+    const next = typeof value === 'string' && /^cl-\d+-\d+$/.test(value) ? value : null;
+    if (next === checklistToken) return;
+    checklistToken = next;
+    replaceRecognizer();
+  }
+  function setSpeaking(v) {
+    if (speaking === !!v) return;
+    speaking = !!v;
+    if (speaking) { clearRecognizer(); onListen(false); }
+    else {
+      // Queue audio and hardware playback can leave a short audible tail.
+      resumeAt = Date.now() + 350;
+      replaceRecognizer();
+      setTimeout(() => { if (!speaking && Date.now() >= resumeAt) onListen(listening()); }, 375);
+    }
+  }
   let onCommand = () => {};
   let onHeard = () => {};
   let onListen = () => {};
@@ -46,10 +98,9 @@ window.CopiloteVoice = (() => {
       audioCtx = new AudioContext();
       const src = audioCtx.createMediaStreamSource(stream);
       node = audioCtx.createScriptProcessor(4096, 1, 1);
-      rec = new model.KaldiRecognizer(audioCtx.sampleRate, JSON.stringify([...Object.keys(PHRASES), '[unk]']));
-      rec.on('result', (m) => handleText(m.result && m.result.text));
+      replaceRecognizer();
       node.onaudioprocess = (e) => {
-        if (continuous || Date.now() < listeningUntil) {
+        if (rec && listening()) {
           try { rec.acceptWaveform(e.inputBuffer); } catch {}
         }
       };
@@ -58,28 +109,30 @@ window.CopiloteVoice = (() => {
     }
   }
 
-  function handleText(text) {
-    const t = String(text || '').trim();
+  function handleText(text, capturedToken) {
+    const t = String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
     if (!t || t === '[unk]') return;
     onHeard(t);
-    const cmd = PHRASES[t];
+    const cmd = capturedToken && RESPONSES.has(t) ? `checklist response ${capturedToken} ${t}` : (t === 'check' || t === 'checked' ? null : PHRASES[t]);
     if (cmd) {
       onCommand(cmd, t);
-      if (!continuous) { listeningUntil = 0; onListen(false); }
+      if (!continuous) { listeningUntil = 0; clearRecognizer(); onListen(false); }
     }
   }
 
   function listenFor(ms = 5000) {
     listeningUntil = Date.now() + ms;
-    onListen(true);
+    replaceRecognizer();
+    onListen(listening());
     setTimeout(() => { if (Date.now() >= listeningUntil && !continuous) onListen(false); }, ms + 50);
   }
 
-  function setContinuous(v) { continuous = !!v; onListen(continuous); }
+  function setContinuous(v) { continuous = !!v; replaceRecognizer(); onListen(listening()); }
 
   function stop() {
     continuous = false;
     listeningUntil = 0;
+    clearRecognizer();
     try { if (node) node.disconnect(); } catch {}
     try { if (stream) stream.getTracks().forEach((t) => t.stop()); } catch {}
     try { if (audioCtx) audioCtx.close(); } catch {}
@@ -87,5 +140,5 @@ window.CopiloteVoice = (() => {
     onListen(false);
   }
 
-  return { init, listenFor, setContinuous, stop, PHRASES, get ready() { return !!stream; } };
+  return { init, listenFor, setContinuous, setChecklistContext, setSpeaking, stop, PHRASES, RESPONSES, get ready() { return !!stream; } };
 })();

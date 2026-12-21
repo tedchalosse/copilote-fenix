@@ -30,3 +30,13 @@ npm run dist     # installateur Windows (sur Windows)
 ```
 
 Le profil de l'avion (variables et valeurs des commandes) est dans `src/profiles/fenix-a320.json`.
+
+## Test.22 (simulation uniquement)
+
+- Checklists à réponses attendues : mesures conformes, écarts et confirmations manuelles distincts. Aucune action sur l’avion par la checklist ; si la lecture est impossible, vérifier soi-même puis confirmer explicitement. Les réponses vocales anglaises utilisent le modèle Vosk existant et l’écoute est suspendue pendant la propre voix du copilote.
+- Surveillance d’approche : indications disponibles à 1000/500 ft et nouveaux écarts persistants ; critères partiels, jamais une certification d’approche stabilisée. La vitesse n’est comparée que si VAPP récente lue sur PERF APPR, LOC/GS seulement si les indications et la piste ATC concordent. Aucune commande automatique de remise de gaz.
+- Rotations et changements de piste : anciennes questions invalidées ; gestes vérifiés et sans répétition si la position est déjà correcte.
+- LAT Charts : dans LAT Charts 0.4, exporter le plan LAT JSON puis l’importer dans le copilote. Comparaison des affectations ATC LAT sur le même trajet ; l’identité exacte OFP et le type d’approche ne sont pas prouvés par le fichier. Toute nouvelle rotation nécessite un nouvel export.
+- Débrief local (12 rapports réels / 300 événements maximum par vol), vols de démonstration séparés, données jamais envoyées.
+
+Les essais unitaires et d’interface simulent les données ; l’essai sur le Fenix réel dans MSFS reste nécessaire.

@@ -38,6 +38,8 @@ const DEF_BRAKES = 4;
 const REQ_BRAKES = 4;
 const DEF_APPR=5,REQ_APPR=5;
 const {V:APPROACH_VARS}=require('./fcu-appr-proof');
+const {MONITOR_VARS}=require('./approach-monitor');
+const DEF_MONITOR=6,REQ_MONITOR=6;
 let nextTempDef = 100;
 
 class Sim extends EventEmitter {
@@ -157,6 +159,13 @@ class Sim extends EventEmitter {
       h.addToDataDefinition(DEF_APPR,'NAV LOC AIRPORT IDENT:1',null,SimConnectDataType.STRING8);
       this.apprDefined=true;
     }catch(e){this.log('LOC/APPR : données facultatives indisponibles');}
+    // Read-only approach-monitor evidence, isolated from the flight and APPR control
+    // definitions. An unsupported optional variable cannot break base telemetry.
+    this.monitor=null;this.monitorDefined=false;
+    try{
+      for(const [,name,unit] of MONITOR_VARS)h.addToDataDefinition(DEF_MONITOR,name,unit,SimConnectDataType.FLOAT64);
+      this.monitorDefined=true;
+    }catch(e){this.log('Surveillance approche : données facultatives indisponibles');}
     this.xpdr = undefined;
     this._titleCounter = 0;
     this._simEvents = new Map(); // à refaire après chaque reconnexion
@@ -174,6 +183,7 @@ class Sim extends EventEmitter {
         this.handle.requestDataOnSimObject(REQ_TITLE, DEF_TITLE, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE);
       }
       if(this.apprDefined){try{this.handle.requestDataOnSimObject(REQ_APPR,DEF_APPR,SimConnectConstants.OBJECT_ID_USER,SimConnectPeriod.ONCE);}catch{this.apprDefined=false;this.appr=null;}}
+      if(this.monitorDefined){try{this.handle.requestDataOnSimObject(REQ_MONITOR,DEF_MONITOR,SimConnectConstants.OBJECT_ID_USER,SimConnectPeriod.ONCE);}catch{this.monitorDefined=false;this.monitor=null;}}
       if (this.brakesDefined) {
         try { this.handle.requestDataOnSimObject(REQ_BRAKES, DEF_BRAKES, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE); }
         catch (e) { this.brakesDefined = false; this.brakes = null; this.log('Diagnostic freins indisponible : '+e.message); }
@@ -192,6 +202,11 @@ class Sim extends EventEmitter {
     if(d.requestID===REQ_APPR){
       try{const p={};for(const [key] of APPROACH_VARS)p[key]=d.data.readFloat64();p.airport=d.data.readString8().trim().toUpperCase();p.t=Date.now();this.appr=p;}
       catch{this.appr=null;}
+      return;
+    }
+    if(d.requestID===REQ_MONITOR){
+      try{const p={};for(const [key] of MONITOR_VARS)p[key]=d.data.readFloat64();p.t=Date.now();this.monitor=p;}
+      catch{this.monitor=null;}
       return;
     }
     if (d.requestID === REQ_BRAKES) {
@@ -214,6 +229,7 @@ class Sim extends EventEmitter {
     s.t = Date.now();
     if (this.brakes && s.t - this.brakes.t <= 1000) s.brakes = {...this.brakes};
     if(this.appr&&s.t-this.appr.t<=1200)s.appr={...this.appr};
+    if(this.monitor&&s.t>=this.monitor.t&&s.t-this.monitor.t<=1200)s.monitor={...this.monitor};
     this.state = s;
     this.emit('state', s);
   }

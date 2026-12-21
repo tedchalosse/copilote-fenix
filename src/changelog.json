@@ -1,21 +1,188 @@
 [
-  {"version":"0.6.0-test.21","date":"2026-12-20","added":["Avec ATC LAT, proposition d’armer APPR sur le FCU après clairance ILS et capture LOC corroborée par plusieurs relevés Fenix/MSFS. À défaut de réponse, délai configurable ; un seul appui et vérification du voyant. Sans télémétrie concordante, aucun appui."],"fixed":[],"removed":[]},
-  {"version":"0.6.0-test.20","date":"2026-12-20","added":[],"fixed":["Nouvelle rotation ATC après arrivée : mémorisation du dernier plan même après déconnexion, réarmement au sol après arrêt confirmé.","Les questions et procédures du vol précédent sont retirées ; la nouvelle clairance QNH, FCU, transpondeur est prise en compte sans relancer le Copilote."],"removed":[]},
-  {"version":"0.6.0-test.19","date":"2026-12-20","added":["Avec ATC LAT, AUTOBRAKE MAX est armé une seule fois après la réponse de la Tour à la demande de décollage, au point d’arrêt et avant la course, et non au repoussage."],"fixed":[],"removed":[]},
-  {"version":"0.6.0-test.18","date":"2026-12-20","added":["Avec ATC LAT, le Copilote ferme APU BLEED puis coupe APU MASTER après la clairance de roulage, deux moteurs en marche et tracteur détaché. Il attend les conditions même si le flow After Start a déjà eu lieu.","Journal passif des changements des voyants AUTOBRAKE MAX/MED/LO, avec données de freinage MSFS, spoilers, moteurs, GSX et activité du Copilote. Aucun réarmement automatique."],"fixed":["Arrêt APU confirmé par lecture des interrupteurs, sans nouvel essai automatique si la confirmation échoue."],"removed":[]},
-  {"version":"0.6.0-test.17","date":"2026-12-19","added":[],"fixed":["Un seul cran du FCU à la fois, puis confirmation de l’affichage et du compteur avant le suivant.","Si le FCU affiche une autre altitude que celle attendue, le Copilote arrête les gestes et annonce l’altitude affichée et la cible à régler manuellement."],"removed":[]},
-  {"version":"0.6.0-test.16","date":"2026-12-19","added":[],"fixed":["Si le FCU reste à 100 ft au premier cran de 1 000, un seul cran de 100 ft est essayé, puis l’altitude affichée est vérifiée. Le réglage s’arrête si nécessaire et donne l’altitude à afficher à la main.","L’autobrake n’est actionné que si son voyant est explicitement éteint ; un seul appui, puis confirmation par le voyant."],"removed":[]},
-  {"version":"0.6.0-test.15","date":"2026-12-18","added":[],"fixed":["Au départ, ne change le QNH et l’altitude du Fenix qu’après la fin de la lecture de la clairance, confirmée par l’ATC Les Ailes Tricolores Test.37. Sans signal valable, ces deux réglages restent manuels."],"removed":[]},
-  {"version":"0.6.0-test.14","date":"2026-12-17","added":["Avec l’ATC Les Ailes Tricolores, les feux sont préparés dès la clairance de décollage au sol, avant la course."],"fixed":["LAND gauche, LAND droit, NOSE, STROBE et RWY TURN OFF sont vérifiés séparément. Le copilote signale les positions non confirmées."],"removed":[]},
-  {"version":"0.6.0-test.13","date":"2026-12-16","added":[],"fixed":["Après le repoussage, la procédure laisse les volets au pilote. La configuration de décollage peut être commandée explicitement une fois les performances Fenix calculées."],"removed":["Réglage fixe des volets de décollage appliqué automatiquement après repoussage."]},
-  {"version": "0.6.0-test.12", "date": "2026-12-16", "added": ["Le Copilote règle l’altitude autorisée et pousse le bouton ALT au T/D lu sur le MCDU Fenix, sans utiliser OP DES. Le geste est annulé si l’altitude réellement affichée ne correspond plus à la clairance."], "fixed": [], "removed": []},
-  {"version": "0.6.0-test.11", "date": "2026-12-16", "added": [], "fixed": ["Le FCU accepte le premier cran qui rejoint un millier rond sans interrompre le réglage de la clairance.", "Le QNH du départ attend un affichage Fenix lisible, puis vérifie la pression réellement affichée."], "removed": []},
-  {"version": "0.6.0-test.10", "date": "2026-12-15", "added": ["Le Fenix vérifie l’altitude indiquée sur le FCU après chaque réglage. En cas d’écart, le Copilote arrête le réglage et demande de vérifier le FCU au lieu d’annoncer un succès."], "fixed": [], "removed": []},
-  {"version": "0.6.0-test.7", "date": "2026-12-14", "added": ["Relecture de la PERF APPR après correction avec rappel des valeurs connues de l’ATIS et annonce des seuls écarts restants.", "Rappel du train et des volets vers 1 500 pieds en approche, avant le contrôle à 1 000 pieds."], "fixed": [], "removed": []},
-  {"version": "0.6.0-test.6", "date": "2026-12-14", "added": ["À 1 000 pieds, Max précise les écarts détectés sur le train et le sélecteur de volets et consigne les valeurs dans le journal."], "fixed": ["Le contrôle train et volets ne conclut plus à lui seul que l’approche est stabilisée."], "removed": []},
-  {"version": "0.6.0-test.5", "date": "2026-12-14", "added": ["Clairance roulage reçue pour allumer les feux sans l’ATC Les Ailes Tricolores.", "Après la clairance de roulage, Max règle NOSE sur TAXI et allume RWY TURN OFF dès que le repoussage est terminé."], "fixed": [], "removed": []},
-  {"version": "0.6.0-test.4", "date": "2026-12-13", "added": ["Le Copilote peut demander un palier lu dans le MCDU en croisière. L’autorisation ATC reste requise pour régler le FCU."], "removed": [], "fixed": []},
-  {"version": "0.6.0-test.3", "date": "2026-12-13", "added": ["Volume de sortie de 0 à 100 % et bouton muet dans la barre des onglets. Le réglage est mémorisé sur ce PC."], "removed": [], "fixed": []},
+  {
+    "version": "0.6.0-test.22",
+    "date": "2026-12-21",
+    "added": [
+      "Checklists vocales interactives : réponse attendue, mesure Fenix/MSFS conforme, écart ou confirmation manuelle explicitement distingués. Réponse liée à la ligne active ; aucune validation silencieuse d’un écart.",
+      "Surveillance indicative à 1 000 et 500 ft en approche : hauteur radio/AGL, train, volets, spoilers, autobrake, taux de descente, comparaison IAS/VAPP et LOC/GS lorsque les données sont confirmées. Alertes seulement, aucune commande.",
+      "Import du plan JSON LAT Charts 0.4.x : comparaison consultative des pistes et procédures avec les affectations ATC LAT fraîches. Jamais de substitution à la clairance.",
+      "Débrief local des vols : phases, alertes, checklists et gestes vérifiés ou non. Démonstration séparée, aucune transmission."
+    ],
+    "fixed": [
+      "Rotations et remise de gaz : réarmement après observations concordantes, suppression des anciennes questions et des gestes d’approche incompatibles en cas de changement de piste.",
+      "Systèmes : vérification avant geste et lecture après geste ; commandes déjà conformes non répétées, état inconnu laissé manuel. Flows au sol contrôlés, données périmées et contexte changé écartés.",
+      "Reconnaissance vocale : réponses de checklist distinctes des réponses aux questions d’automatisation ; écoute suspendue pendant la propre voix du copilote."
+    ],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.21",
+    "date": "2026-12-20",
+    "added": [
+      "Avec ATC LAT, proposition d’armer APPR sur le FCU après clairance ILS et capture LOC corroborée par plusieurs relevés Fenix/MSFS. À défaut de réponse, délai configurable ; un seul appui et vérification du voyant. Sans télémétrie concordante, aucun appui."
+    ],
+    "fixed": [],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.20",
+    "date": "2026-12-20",
+    "added": [],
+    "fixed": [
+      "Nouvelle rotation ATC après arrivée : mémorisation du dernier plan même après déconnexion, réarmement au sol après arrêt confirmé.",
+      "Les questions et procédures du vol précédent sont retirées ; la nouvelle clairance QNH, FCU, transpondeur est prise en compte sans relancer le Copilote."
+    ],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.19",
+    "date": "2026-12-20",
+    "added": [
+      "Avec ATC LAT, AUTOBRAKE MAX est armé une seule fois après la réponse de la Tour à la demande de décollage, au point d’arrêt et avant la course, et non au repoussage."
+    ],
+    "fixed": [],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.18",
+    "date": "2026-12-20",
+    "added": [
+      "Avec ATC LAT, le Copilote ferme APU BLEED puis coupe APU MASTER après la clairance de roulage, deux moteurs en marche et tracteur détaché. Il attend les conditions même si le flow After Start a déjà eu lieu.",
+      "Journal passif des changements des voyants AUTOBRAKE MAX/MED/LO, avec données de freinage MSFS, spoilers, moteurs, GSX et activité du Copilote. Aucun réarmement automatique."
+    ],
+    "fixed": [
+      "Arrêt APU confirmé par lecture des interrupteurs, sans nouvel essai automatique si la confirmation échoue."
+    ],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.17",
+    "date": "2026-12-19",
+    "added": [],
+    "fixed": [
+      "Un seul cran du FCU à la fois, puis confirmation de l’affichage et du compteur avant le suivant.",
+      "Si le FCU affiche une autre altitude que celle attendue, le Copilote arrête les gestes et annonce l’altitude affichée et la cible à régler manuellement."
+    ],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.16",
+    "date": "2026-12-19",
+    "added": [],
+    "fixed": [
+      "Si le FCU reste à 100 ft au premier cran de 1 000, un seul cran de 100 ft est essayé, puis l’altitude affichée est vérifiée. Le réglage s’arrête si nécessaire et donne l’altitude à afficher à la main.",
+      "L’autobrake n’est actionné que si son voyant est explicitement éteint ; un seul appui, puis confirmation par le voyant."
+    ],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.15",
+    "date": "2026-12-18",
+    "added": [],
+    "fixed": [
+      "Au départ, ne change le QNH et l’altitude du Fenix qu’après la fin de la lecture de la clairance, confirmée par l’ATC Les Ailes Tricolores Test.37. Sans signal valable, ces deux réglages restent manuels."
+    ],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.14",
+    "date": "2026-12-17",
+    "added": [
+      "Avec l’ATC Les Ailes Tricolores, les feux sont préparés dès la clairance de décollage au sol, avant la course."
+    ],
+    "fixed": [
+      "LAND gauche, LAND droit, NOSE, STROBE et RWY TURN OFF sont vérifiés séparément. Le copilote signale les positions non confirmées."
+    ],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.13",
+    "date": "2026-12-16",
+    "added": [],
+    "fixed": [
+      "Après le repoussage, la procédure laisse les volets au pilote. La configuration de décollage peut être commandée explicitement une fois les performances Fenix calculées."
+    ],
+    "removed": [
+      "Réglage fixe des volets de décollage appliqué automatiquement après repoussage."
+    ]
+  },
+  {
+    "version": "0.6.0-test.12",
+    "date": "2026-12-16",
+    "added": [
+      "Le Copilote règle l’altitude autorisée et pousse le bouton ALT au T/D lu sur le MCDU Fenix, sans utiliser OP DES. Le geste est annulé si l’altitude réellement affichée ne correspond plus à la clairance."
+    ],
+    "fixed": [],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.11",
+    "date": "2026-12-16",
+    "added": [],
+    "fixed": [
+      "Le FCU accepte le premier cran qui rejoint un millier rond sans interrompre le réglage de la clairance.",
+      "Le QNH du départ attend un affichage Fenix lisible, puis vérifie la pression réellement affichée."
+    ],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.10",
+    "date": "2026-12-15",
+    "added": [
+      "Le Fenix vérifie l’altitude indiquée sur le FCU après chaque réglage. En cas d’écart, le Copilote arrête le réglage et demande de vérifier le FCU au lieu d’annoncer un succès."
+    ],
+    "fixed": [],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.7",
+    "date": "2026-12-14",
+    "added": [
+      "Relecture de la PERF APPR après correction avec rappel des valeurs connues de l’ATIS et annonce des seuls écarts restants.",
+      "Rappel du train et des volets vers 1 500 pieds en approche, avant le contrôle à 1 000 pieds."
+    ],
+    "fixed": [],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.6",
+    "date": "2026-12-14",
+    "added": [
+      "À 1 000 pieds, Max précise les écarts détectés sur le train et le sélecteur de volets et consigne les valeurs dans le journal."
+    ],
+    "fixed": [
+      "Le contrôle train et volets ne conclut plus à lui seul que l’approche est stabilisée."
+    ],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.5",
+    "date": "2026-12-14",
+    "added": [
+      "Clairance roulage reçue pour allumer les feux sans l’ATC Les Ailes Tricolores.",
+      "Après la clairance de roulage, Max règle NOSE sur TAXI et allume RWY TURN OFF dès que le repoussage est terminé."
+    ],
+    "fixed": [],
+    "removed": []
+  },
+  {
+    "version": "0.6.0-test.4",
+    "date": "2026-12-13",
+    "added": [
+      "Le Copilote peut demander un palier lu dans le MCDU en croisière. L’autorisation ATC reste requise pour régler le FCU."
+    ],
+    "removed": [],
+    "fixed": []
+  },
+  {
+    "version": "0.6.0-test.3",
+    "date": "2026-12-13",
+    "added": [
+      "Volume de sortie de 0 à 100 % et bouton muet dans la barre des onglets. Le réglage est mémorisé sur ce PC."
+    ],
+    "removed": [],
+    "fixed": []
+  },
   {
     "version": "0.6.0-test.2",
     "date": "2026-12-13",

@@ -21,8 +21,8 @@ test('vol de démonstration complet', { timeout: 200000 }, async () => {
   await new Promise((resolve) => { demo.on('finished', resolve); demo.start(); });
   await new Promise((r) => setTimeout(r, 4000));
   const has = (re) => said.some((x) => re.test(x));
-  for (const re of [/Refueling complete/, /Boarding complete/, /Pushback requested/, /Pushback complete/, /Deboarding complete/, /^V1$/, /^Rotate$/, /^Positive climb$/, /^Gear up$/, /Transition altitude, standard/, /Standard, checked/, /Step climb/, /Top of descent in/,
-    /Transition level, QNH/, /QNH .*, checked/, /Approach phase activated/, /^Gear down$/, /Ground spoilers armed/, /^Seventy knots$/, /After landing flow complete/]) {
+  for (const re of [/Refueling complete/, /Boarding complete/, /Pushback requested/, /Pushback complete/, /Deboarding complete/, /^V1$/, /^Rotate$/, /^Positive climb$/, /^Gear lever up$/, /Transition altitude, standard/, /Standard, checked/, /Step climb/, /Top of descent in/,
+    /Transition level, QNH/, /QNH .*, checked/, /Approach phase activated/, /^Gear lever down$/, /Ground spoilers armed/, /^Seventy knots$/, /After landing flow complete/]) {
     assert.ok(has(re), `annonce manquante : ${re} \n${said.join('\n')}`);
   }
   assert.strictEqual(demo.lv.N_FCU_ALTITUDE, 36000, 'palier affiché au FCU');
