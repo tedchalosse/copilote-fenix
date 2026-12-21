@@ -71,3 +71,18 @@ test('flow après atterrissage ne rentre jamais les volets en vol ; au sol déj�
  assert.equal(await co.flowAfterLanding(),true);
  const n=writes.length;assert.equal(await co.flowAfterLanding(),true);assert.equal(writes.length,n);
 });
+test('après atterrissage : les positions vérifiées sont annoncées avant le démarrage APU différé',async()=>{
+ const{co,demo,spoken}=rig();
+ co.phase='TAXI_IN';co.flight.realLanding=true;
+ co.state={...co.state,onGround:true,gs:10,t:Date.now()};
+ co.settings.apuAfterLanding=true;demo.lv.S_FC_FLAPS=4;
+ co._apuStart=async valid=>{
+   assert(valid());
+   assert(spoken.some(b=>b.en==='After landing flow complete'));
+   co.phase='PARKED';
+   assert(!valid(),'le départ vers parking annule la séquence APU');
+   return false;
+ };
+ assert.equal(await co.flowAfterLanding(false),true);
+ assert.equal(demo.lv.S_FC_FLAPS,0);
+});

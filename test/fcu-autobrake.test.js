@@ -81,7 +81,8 @@ test('After Start : aucun appel « MAX confirmé » quand le voyant ne répond p
   const {ac,demo}=rig();
   delete demo.lv.I_MIP_AUTOBRAKE_MAX_L;
   const co=new Copilot({profile,aircraft:ac});
-  co.state={onGround:true};
+  co.phase='TAXI_OUT';
+  co.state={onGround:true,enginesRunning:2,ias:0,gs:0,t:Date.now(),lv:demo.lv};
   const bubbles=[];
   co.on('bubble',m=>bubbles.push(m.fr));
   await co.flowTaxi();

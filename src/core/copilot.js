@@ -1726,14 +1726,18 @@ class Copilot extends EventEmitter {
       for(const [k,v] of [['flaps','0'],['spoilers','retracted'],['strobe','auto'],['landingLights','retract'],['noseLight','taxi']]){
         if(!valid())return false;outcomes.push(await this._confirmed(k,v,valid));
       }
+      if(!valid())return false;
+      const verified=outcomes.every(Boolean);
+      // Ce compte rendu ne dépend que des cinq positions déjà relues.
+      // Ne pas retarder sa publication pour le délai de démarrage APU :
+      // l'avion peut atteindre le parking pendant ce délai.
+      if(verified)this.say('After landing flow complete','Procédure après atterrissage : volets, spoilers et phares vérifiés.');
+      else this.warn('Check after landing flow','Procédure après atterrissage incomplète : vérifie les commandes.');
       if(this.settings.apuAfterLanding&&valid()){
         const a=await this._apuStart(valid,false);
         if(!a&&valid())this.info('APU : état ou démarrage à vérifier.');
       }
-      if(!valid())return false;
-      if(outcomes.every(Boolean))this.say('After landing flow complete','Procédure après atterrissage : volets, spoilers et phares vérifiés.');
-      else this.warn('Check after landing flow','Procédure après atterrissage incomplète : vérifie les commandes.');
-      return outcomes.every(Boolean);
+      return verified;
     }finally{flight.afterLandingPending=false;}
   }
 
