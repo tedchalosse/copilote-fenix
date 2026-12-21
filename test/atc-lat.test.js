@@ -114,7 +114,7 @@ test('clairance Fenix : échec du réglage interdit une confirmation vocale ou u
     pullAltitude: async () => { called.push('pull'); return true; },
   }});
   ctx.phase = 'CRUISE'; ctx.view.fcuAlt = 35000;
-  ctx.state = {onGround:false,alt:35000}; ctx.atcLat=st;
+  ctx.state = {onGround:false,alt:35000,t:Date.now()}; ctx.atcLat=st;ctx.atcLatRecu=Date.now();
   ctx.ask = (_id, _en, _fr, { onYes }) => { answer = onYes; };
   ctx.say = en => called.push(en);
   ctx._atcLatLogic(null, st);
@@ -231,6 +231,32 @@ test('descente gérée : altitude changée manuellement ou liaison perdue interd
   await g.co._engageManagedDescent();
   assert.deepEqual(g.calls,[['set',12000]]);
   assert(!g.co.flight.descentArmed);
+});
+
+test('ATC descent immédiate et rappels : FL200 vers 3000 ft, pas d’attente du TOD ni report radio répété', async () => {
+  const f=managedFixture({zulu:35900,selected:20000});
+  f.co.state.alt=20000;f.co.state.t=Date.now();f.tod();
+  const base={app:'ATC',phase:'descent',clearedFt:3000,plan:{callsign:'LAT5277',origin:'LFPG',dest:'LFQQ'},snapshot:{telemetryFresh:true}};
+  const discretion={...base,descentClearance:{ft:3000,mode:'discretion'}};
+  f.co.setAtcLat(discretion);await f.answer();
+  assert.deepEqual(f.calls,[['set',3000]]);
+  f.co.setAtcLat({...base,descentClearance:{ft:3000,mode:'immediate'},lastAtc:{at:Date.now(),station:'Reims Contrôle',text:'Tricolore 5277, vérifiez votre altitude, dernière clairance, poursuivez la descente vers 3000 ft'}});
+  const busy=f.co.atcBusyUntil;
+  assert.equal(await f.co._engageManagedDescent(),false,'wait for first radio transmission');
+  f.co.setAtcLat({...base,descentClearance:{ft:3000,mode:'immediate'},lastAtc:{...f.co.atcLat.lastAtc,at:f.co.atcLat.lastAtc.at+1000}});
+  assert.equal(f.co.atcBusyUntil,busy,'duplicate must not reset deadline');
+  f.co.atcBusyUntil=Date.now()-1;f.co.state.t=Date.now();
+  await f.co._engageManagedDescent();
+  assert.deepEqual(f.calls,[['set',3000],['push']]);assert.equal(f.co.phase,'CRUISE');
+  await f.co._engageManagedDescent();assert.equal(f.calls.length,2);
+});
+test('Compatibilité ancien ATC : ordre précis de poursuivre la descente, sans déclenchement si télémétrie périmée', async () => {
+  const f=managedFixture({zulu:35900});f.tod();f.allow(11000);await f.answer();
+  const base={phase:'descent',clearedFt:11000,plan:f.co.atcLat.plan,lastAtc:{at:Date.now(),station:'Reims',text:'LAT5324, poursuivez la descente vers niveau 110'}};
+  f.co.setAtcLat({...base,snapshot:{telemetryFresh:false}});f.co.atcBusyUntil=0;
+  await f.co._engageManagedDescent();assert.deepEqual(f.calls,[['set',11000]]);
+  f.co.setAtcLat({...base,snapshot:{telemetryFresh:true}});f.co.atcBusyUntil=0;
+  await f.co._engageManagedDescent();assert.deepEqual(f.calls,[['set',11000],['push']]);
 });
 
 test('descente gérée : échec du push signalé sans repli vers OP DES', async () => {

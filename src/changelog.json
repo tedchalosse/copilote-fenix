@@ -1,4 +1,5 @@
 [
+  {"version":"0.6.0-test.23","date":"2026-12-21","added":[],"fixed":["Descente gérée : distingue clairance immédiate et à discrétion. ALT PUSH après ordre immédiat et fin radio, même avant le TOD ; à discrétion, attente du TOD MCDU. Les rappels identiques ne repoussent plus indéfiniment l’action. Contrôle du FCU et des trames fraîches avant chaque geste."],"removed":[]},
   {
     "version": "0.6.0-test.22",
     "date": "2026-12-21",

@@ -44,6 +44,19 @@ const FLAP_WORDS = { '0': 'zero', '1': 'one', '2': 'two', '3': 'three', FULL: 'f
 const DIGITS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 const spellDigits = (n) => String(n).split('').map((d) => DIGITS[Number(d)] || d).join(' ');
 const clearancePlanKey = (st) => JSON.stringify(st?.plan || null);
+// The current ATC version may provide a structured timing policy. With
+// older ATC builds, only an unambiguous descent order to the exact cleared
+// level can accelerate the managed descent; a discretionary clearance does not.
+function immediateDescent(st,ft){
+  if(!st||!['descent','approach'].includes(st.phase)||Number(st.clearedFt)!==ft)return false;
+  const policy=st.descentClearance;
+  if(policy&&policy.ft===ft&&policy.mode==='immediate')return true;
+  const msg=String(st.lastAtc?.text||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  if(/discretion|discretionary|maintenez|maintain present|attendez|stand by|negative/.test(msg))return false;
+  const order=msg.match(/(?:\bdescendez|\bdescend|\bpoursuivez la descente(?: autorisee)? vers|\bcontinue(?: cleared)? descent to)\s+(?:(?:vers|to)\s+)?(?:(?:niveau|flight level|fl)\s*(\d{1,3})|(\d{3,5})\s*(?:ft|feet|pieds))\b/);
+  return !!order&&(order[1]?Number(order[1])*100:Number(order[2]))===ft;
+}
+
 const rotationPlan = st => {
   const p=st?.plan;
   if(!p?.callsign||!p.origin||!p.dest)return null;
@@ -142,7 +155,7 @@ class Copilot extends EventEmitter {
       this.mcduInfo.td = null;
     }
     const armed = this.flight.descentArmed;
-    if (armed && (!st || planChanged || Number(st.clearedFt) !== armed.ft)) {
+    if (armed && (!st || planChanged || st.snapshot?.telemetryFresh!==false && Number(st.clearedFt) !== armed.ft)) {
       delete this.flight.descentArmed;
       this.log('Descente gérée désarmée : la clairance ou le vol a changé.');
     }
@@ -357,8 +370,14 @@ class Copilot extends EventEmitter {
     // message du contrôle : on l'affiche, et on attend qu'il ait fini de parler avant d'agir
     const last = st.lastAtc;
     if (last && (!prev || !prev.lastAtc || prev.lastAtc.at !== last.at || prev.lastAtc.text !== last.text)) {
-      this.emit('bubble', { en: null, fr: `${last.station} : ${last.text}`, kind: 'atc', t: Date.now() });
-      this.atcBusyUntil = Date.now() + Copilot.speechMs(last.text) / this.timeScale + this.reactionMs();
+      const duplicate = this.flight.descentArmed && prev?.lastAtc?.text===last.text &&
+        prev.lastAtc.station===last.station && Number.isFinite(last.at) && Number.isFinite(prev.lastAtc.at) &&
+        last.at>=prev.lastAtc.at && last.at-prev.lastAtc.at<90000 &&
+        immediateDescent(st,Number(st.clearedFt));
+      if(!duplicate){
+        this.emit('bubble', { en: null, fr: `${last.station} : ${last.text}`, kind: 'atc', t: Date.now() });
+        this.atcBusyUntil = Date.now() + Copilot.speechMs(last.text) / this.timeScale + this.reactionMs();
+      } else this.log('Descente : rappel identique, la temporisation radio n’est pas réarmée.');
     }
     const grounded = this.state?.onGround === true, airborne = this.state?.onGround === false;
     const initial = grounded ? this._initialClearance(st) : null;
@@ -402,7 +421,7 @@ class Copilot extends EventEmitter {
               const record = this.flight.descentArmed = { ft, plan };
               const acted = await this._engageManagedDescent(record);
               if (!acted && this.flight.descentArmed === record) {
-                this.say(`${lvl} set`, `${fr} affiché. J’attends le point de descente du MCDU pour pousser le bouton ALT.`);
+                this.say(`${lvl} set`, immediateDescent(this.atcLat,ft)?`${fr} affiché. Descente ordonnée : je pousse ALT à la fin du message radio.`:`${fr} affiché. J’attends le point de descente du MCDU pour pousser le bouton ALT.`);
               }
             },
           });
@@ -1097,14 +1116,15 @@ class Copilot extends EventEmitter {
   }
 
   _managedClearanceValid(ft, plan) {
-    return !this.paused && this.atc === 'atclat' && this.atcLat &&
+    return !this.paused && this.atc === 'atclat' && this.atcLat && this._freshState() &&
+      this.atcLat.snapshot?.telemetryFresh!==false && Date.now()-(this.atcLatRecu||0)<=4000 &&
       clearancePlanKey(this.atcLat) === plan && Number(this.atcLat.clearedFt) === ft &&
       this.state?.onGround === false && ['CLIMB', 'CRUISE', 'DESCENT', 'APPROACH'].includes(this.phase) &&
       Number.isFinite(this.state.alt) && this.state.alt > ft + 100;
   }
 
-  _managedDescentDue() {
-    if (this.phase === 'DESCENT') return true;
+  _managedDescentDue(record=this.flight.descentArmed) {
+    if (this.phase === 'DESCENT'||record&&immediateDescent(this.atcLat,record.ft)) return true;
     const r = this.mcduInfo.td;
     const age = Date.now() - r?.seenAt;
     const minutes = r ? mcdu.minutesUntil(r.utc, this.state?.zulu) : null;
@@ -1115,6 +1135,7 @@ class Copilot extends EventEmitter {
     if (!record || record.engaging) return false;
     const flight = this.flight;
     const current = () => this.flight === flight && flight.descentArmed === record;
+    if(!this._freshState()||this.atcLat?.snapshot?.telemetryFresh===false||Date.now()-(this.atcLatRecu||0)>4000)return false;
     if (!this._managedClearanceValid(record.ft, record.plan) || this.phase === 'APPROACH') {
       if (current()) delete flight.descentArmed;
       return false;
