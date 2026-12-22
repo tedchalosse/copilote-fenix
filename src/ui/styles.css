@@ -220,3 +220,5 @@ main { background: linear-gradient(rgba(11, 35, 83, .28), rgba(11, 35, 83, .45))
 .speech-guide-body li button { display:block; margin-top:6px; }
 .speech-guide-note { border-left:3px solid var(--navy); background:#fff; padding:10px; }
 .speech-guide-links { margin-top:10px; }
+
+.speech-local-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.speech-local-title strong{font-size:14px}.voicebox p.hint{margin:2px 0;line-height:1.45} #speechTestState{align-self:center;line-height:1.4}

@@ -21,6 +21,8 @@ const { GSX_VARS } = require('./src/core/gsx');
 const { AtcLat } = require('./src/core/atc-lat');
 const { Voice, COPILOT_VOICES, readAtcKey } = require('./src/core/voice');
 const { openGuidePage } = require('./src/core/azure-guide');
+const { LocalVoice } = require('./src/core/local-voice');
+const { SpeechOutput, engineFor, voiceForLocal } = require('./src/core/speech-output');
 
 const MODEL_URL = 'https://ccoreilly.github.io/vosk-browser/models/vosk-model-small-en-us-0.15.tar.gz';
 
@@ -75,13 +77,18 @@ const sim = new Sim(log);
 const fenix = new FenixApi(log);
 const aircraft = new Aircraft({ profile, fenix, sim, log });
 const atcLat = new AtcLat(log);
-let voice = null;
-let speechChain = Promise.resolve();
+let voice = null, localVoice = null, speechOutput = null;
+let speechChain = Promise.resolve(), speechEpoch = 0, speechSignature = '';
+function warmLocalVoice(){
+  const sp=copilot?.settings?.speech||{};
+  if(sp.enabled && engineFor(sp)==='local' && localVoice?.status().ready && copilot?.state?.onGround!==false) {try{void Promise.resolve(localVoice.warm(voiceForLocal(sp))).catch(()=>{});}catch{}}
+}
 
 // Clé Azure : celle saisie dans le copilote, sinon celle de l'ATC installé sur ce PC.
 function applyVoiceKey() {
   if (!voice || !copilot) return;
   const sp = copilot.settings.speech || {};
+  const next=engineFor(sp)+':'+(sp.enabled?'on':'off')+':'+(engineFor(sp)==='local'?sp.localVoice:sp.voice);if(next!==speechSignature){speechSignature=next;speechEpoch++;speechChain=Promise.resolve();localVoice?.stopWarm?.();warmLocalVoice();}
   if (sp.key) voice.setKey(sp.key, sp.region, 'copilote');
   else {
     const k = readAtcKey(app.getPath('appData'));
@@ -92,15 +99,24 @@ function applyVoiceKey() {
 }
 
 function speechStatus() {
-  return { ready: !!(voice && voice.ready), source: voice ? voice.source : '', error: voice ? voice.error : '', voices: COPILOT_VOICES };
+  const sp=copilot?.settings?.speech||{},engine=engineFor(sp),local=localVoice?.status()||{};
+  return { ready: !!speechOutput?.ready(sp), engine, source: engine==='local'?'local':voice?.source||'', error: engine==='local'?local.error||'':voice?.error||'', voices: COPILOT_VOICES, azureReady:!!voice?.ready, azureSource:voice?.source||'',azureError:voice?.error||'',local };
 }
-
+function sendSpeech(result,epoch,text,deadline=null){
+  if(result && epoch===speechEpoch && engineFor(copilot?.settings?.speech)===result.engine && (!deadline||Date.now()<=deadline)){
+    send('speak',{text,audio:result.buf.toString('base64'),mime:result.mime,engine:result.engine,deadline});return true;
+  }return false;
+}
 function speak(text) {
-  const sp = copilot.settings.speech || {};
-  if (!sp.enabled || !voice || !voice.ready || !text) return;
-  const v = sp.voice || COPILOT_VOICES[0].id;
-  const p = voice.speak(text, v).catch((e) => { log('Voix : ' + e.message); send('speech:status', speechStatus()); return null; });
-  speechChain = speechChain.then(() => p).then((buf) => { if (buf) send('speak', { text, audio: buf.toString('base64') }); });
+  const sp = {...(copilot.settings.speech || {})};
+  if (!sp.enabled || !speechOutput?.ready(sp) || !text) return;
+  const epoch=speechEpoch;
+  const critical=/^(One hundred knots|V1|Rotate|Positive climb|Gear up\?|Go around|Reverse green)$/i.test(text.trim());
+  const deadline=engineFor(sp)==='local'?Date.now()+(critical?4500:15000):null;
+  // Synthesis is asynchronous and never blocks the flight control/event path.
+  // LocalVoice bounds its independent worker queue; it never falls back to Azure.
+  const p = speechOutput.speak(text,sp).catch(() => { log('Voix : synthèse indisponible.'); send('speech:status', speechStatus()); return null; });
+  speechChain = speechChain.then(() => p).then(result => {sendSpeech(result,epoch,text,deadline);});
 }
 let copilot = null;
 let copilotSafeSettings = () => ({});
@@ -309,6 +325,8 @@ app.whenReady().then(async () => {
   openLog();
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(permission === 'media'));
   voice = new Voice(userDir());
+  localVoice = new LocalVoice(userDir());
+  speechOutput = new SpeechOutput(voice,localVoice);
   wireCopilot();
   applyVoiceKey();
   setInterval(applyVoiceKey, 30000);
@@ -362,14 +380,27 @@ app.whenReady().then(async () => {
     if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return { ok:false };
     return openGuidePage(page, url => shell.openExternal(url));
   });
-  ipcMain.handle('speech:test', async () => {
-    const sp = copilot.settings.speech || {};
-    if (!voice.ready) return { ok: false, error: 'Aucune clé Azure : ni dans l\'ATC, ni dans le copilote.' };
+  const trustedSpeechEvent=e=>!!win&&e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame;
+  ipcMain.handle('speech:localInstall',async(e)=>{
+    if(!trustedSpeechEvent(e))return {ok:false,error:'Action non autorisée.'};
+    // Only a user click invokes this handler. No download on startup / selection.
+    try {const result=await localVoice.install(()=>send('speech:status',speechStatus()));if(result?.ok)warmLocalVoice();return result;}
+    catch {return {ok:false,error:'Installation locale impossible.'};}
+    finally {send('speech:status',speechStatus());}
+  });
+  ipcMain.handle('speech:localCancel',(e)=>{
+    if(!trustedSpeechEvent(e))return {ok:false};
+    localVoice.cancel();send('speech:status',speechStatus());return {ok:true};
+  });
+  ipcMain.handle('speech:test', async (e) => {
+    if(!trustedSpeechEvent(e))return {ok:false,error:'Action non autorisée.'};
+    const sp = {...(copilot.settings.speech || {})},epoch=speechEpoch;
+    if (!speechOutput.ready(sp)) return { ok: false, error: engineFor(sp)==='local'?'Installe d’abord le pack vocal local.':'Aucune clé Azure : ni dans l’ATC, ni dans le copilote.' };
     try {
-      const buf = await voice.speak('Copilot ready. Flight level three seven zero set. Gear up.', sp.voice || COPILOT_VOICES[0].id);
-      send('speak', { text: 'test', audio: buf.toString('base64') });
-      return { ok: true };
-    } catch (e) { return { ok: false, error: e.message }; }
+      const sample=engineFor(sp)==='local'?'One hundred knots. V one. Rotate. Positive climb. Gear up.':'Copilot ready. Flight level three seven zero set. Gear up.';
+      const result=await speechOutput.speak(sample,sp);
+      return sendSpeech(result,epoch,'test')?{ok:true}:{ok:false,error:'Voix non disponible ou moteur changé.'};
+    } catch {send('speech:status',speechStatus());return {ok:false,error:speechStatus().error||'Synthèse vocale impossible.'};}
   });
   ipcMain.handle('voice:status', () => ({ ready: fs.existsSync(modelFile()), url: `http://127.0.0.1:${modelPort}/model.tar.gz` }));
   ipcMain.handle('voice:download', async () => {
@@ -391,6 +422,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('will-quit', () => {
+  localVoice?.close();
   debrief?.finish('closed');
   globalShortcut.unregisterAll();
   sim.stop();

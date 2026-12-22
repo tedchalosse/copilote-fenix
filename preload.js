@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('copilote', {
   speechStatus: () => ipcRenderer.invoke('speech:status'),
   speechTest: () => ipcRenderer.invoke('speech:test'),
   openAzureGuide: (page) => ipcRenderer.invoke('speech:guide', page),
+  installLocalVoice: () => ipcRenderer.invoke('speech:localInstall'),
+  cancelLocalVoice: () => ipcRenderer.invoke('speech:localCancel'),
   voiceDownload: () => ipcRenderer.invoke('voice:download'),
   voiceChoose: () => ipcRenderer.invoke('voice:choose'),
 });

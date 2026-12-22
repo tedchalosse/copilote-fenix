@@ -36,7 +36,7 @@ const DEFAULT_SETTINGS = {
   testChannel: /-/.test(require('../../package.json').version), // recevoir les versions test
   sounds: true,
   voice: { enabled: false, mode: 'key', shortcut: 'Ctrl+Alt+C' },
-  speech: { enabled: true, voice: 'fr-FR-RemyMultilingualNeural', key: '', region: 'francecentral' },
+  speech: { enabled: true, engine: 'azure', voice: 'fr-FR-RemyMultilingualNeural', localVoice: 'bm_george', key: '', region: 'francecentral' },
 };
 
 const FLAP_NAMES = ['0', '1', '2', '3', 'FULL'];

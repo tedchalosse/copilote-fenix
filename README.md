@@ -40,3 +40,9 @@ Le profil de l'avion (variables et valeurs des commandes) est dans `src/profiles
 - Débrief local (12 rapports réels / 300 événements maximum par vol), vols de démonstration séparés, données jamais envoyées.
 
 Les essais unitaires et d’interface simulent les données ; l’essai sur le Fenix réel dans MSFS reste nécessaire.
+
+### Voix naturelle locale (version test.26)
+
+Dans Réglages → Voix et sons, choisir Kokoro, puis installer explicitement le pack officiel (environ 128 Mo téléchargés). Les voix anglaises George et Emma sont calculées sur le CPU du PC et fonctionnent ensuite sans Internet, clé API ou abonnement. Azure demeure le moteur par défaut des installations existantes, et le mode local ne bascule jamais automatiquement sur Azure. L'installateur du Copilote ne contient pas les binaires ni le modèle tiers : ils sont téléchargés, vérifiés et installés séparément. Consulter [la notice des composants tiers](src/core/local-voice-notice.txt), qui décrit notamment les licences Kokoro Apache-2.0 et eSpeak NG GPL-3.0 ou ultérieure.
+
+La première préparation prend du temps selon le processeur. Les annonces courtes fixes sont pré-calculées lorsque possible et mises en cache ; les annonces dynamiques ne sont pas conservées sur disque et les annonces sonores périmées sont abandonnées, sans modifier la logique de vol ni les délais de décision du pilote.

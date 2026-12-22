@@ -224,10 +224,13 @@ function fillSettings(s) {
   $('sSounds').checked = !!s.sounds;
   const sp = s.speech || {};
   $('sSpeech').checked = !!sp.enabled;
+  $('sSpeechEngine').value = sp.engine === 'local' ? 'local' : 'azure';
+  $('sSpeechLocalVoice').value = sp.localVoice === 'bf_emma' ? 'bf_emma' : 'bm_george';
   if (speechVoices.length && $('sSpeechVoice').options.length !== speechVoices.length) {
     $('sSpeechVoice').innerHTML = speechVoices.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   }
   $('sSpeechVoice').value = sp.voice || '';
+  renderSpeechEngine();
   $('sSpeechKey').value = '';
   $('sSpeechKey').placeholder = sp.key === '__set__' ? 'clé du copilote enregistrée' : 'reprise de l\'ATC';
   $('sSpeechRegion').value = sp.region || '';
@@ -253,13 +256,45 @@ $('sApu').addEventListener('change', (e) => upd({ apuAfterLanding: e.target.chec
 [['sLdgFlaps', 'landingFlaps'], ['sAb', 'autobrakeLanding']].forEach(([id, key]) =>
   $(id).addEventListener('change', (e) => upd({ [key]: e.target.value })));
 $('sSounds').addEventListener('change', (e) => upd({ sounds: e.target.checked }));
-$('sSpeech').addEventListener('change', (e) => upd({ speech: { enabled: e.target.checked } }));
-$('sSpeechVoice').addEventListener('change', (e) => upd({ speech: { voice: e.target.value } }));
+$('sSpeech').addEventListener('change', (e) => { renderSpeechEngine(); upd({ speech: { enabled: e.target.checked } }); });
+$('sSpeechEngine').addEventListener('change', (e) => { renderSpeechEngine(); upd({ speech: { engine: e.target.value } }); });
+$('sSpeechLocalVoice').addEventListener('change', (e) => { renderSpeechEngine(); upd({ speech: { localVoice: e.target.value } }); });
+$('sSpeechVoice').addEventListener('change', (e) => { renderSpeechEngine(); upd({ speech: { voice: e.target.value } }); });
 $('sSpeechKey').addEventListener('change', (e) => upd({ speech: { key: e.target.value.trim() } }));
 $('sSpeechRegion').addEventListener('change', (e) => upd({ speech: { region: e.target.value.trim() || 'francecentral' } }));
+let speechTestBusy = false;
+let renderedSpeechEngine = null;
+function renderSpeechEngine() {
+  const engine = $('sSpeechEngine').value;
+  const signature=[engine,$('sSpeech').checked,engine==='local'?$('sSpeechLocalVoice').value:($('sSpeechVoice').value||settings?.speech?.voice||'fr-FR-RemyMultilingualNeural')].join(':');
+  if(renderedSpeechEngine!==null&&renderedSpeechEngine!==signature){speechReady=false;speechQueue.length=0;cancelSpeechPlayback?.();}
+  renderedSpeechEngine=signature;
+  const local = $('sSpeechEngine').value === 'local';
+  $('speechLocalBox').classList.toggle('hidden', !local);
+  $('speechAzureVoice').classList.toggle('hidden', local);
+  $('speechAzureBox').classList.toggle('hidden', local);
+}
+$('speechLocalInstall').addEventListener('click', async () => {
+  $('speechLocalInstall').disabled = true;
+  try {
+    const r = await api.installLocalVoice();
+    if (!r?.ok) $('speechLocalState').textContent = r?.error || 'Installation non terminée.';
+  } catch { $('speechLocalState').textContent = 'Installation impossible.'; }
+  finally { try { showSpeech(await api.speechStatus()); } catch { $('speechLocalInstall').disabled = false; } }
+});
+$('speechLocalCancel').addEventListener('click', async () => {
+  $('speechLocalCancel').disabled = true;
+  try { await api.cancelLocalVoice(); } catch {}
+});
 $('speechTest').addEventListener('click', async () => {
-  const r = await api.speechTest();
-  if (!r.ok) $('speechState').textContent = r.error;
+  if (speechTestBusy) return;
+  speechTestBusy = true; $('speechTest').disabled = true;
+  $('speechTestState').textContent = 'Préparation de la voix…';
+  try {
+    const r = await api.speechTest();
+    $('speechTestState').textContent = r?.ok ? 'Échantillon prêt.' : r?.error || 'Test impossible.';
+  } catch { $('speechTestState').textContent = 'Test impossible.'; }
+  finally { speechTestBusy = false; $('speechTest').disabled = false; }
 });
 
 // ---------- voix du copilote (Azure) ----------
@@ -278,43 +313,63 @@ document.querySelectorAll('[data-azure-guide]').forEach((button) => {
 let speechReady = false;
 let speechVoices = [];
 const speechQueue = [];
-let speechPlaying = false;
+let speechPlaying = false, cancelSpeechPlayback = null;
 function playNext() {
-  if (speechPlaying || !speechQueue.length) return;
+  if (speechPlaying) return;
+  while(speechQueue.length && speechQueue[0].deadline && Date.now()>speechQueue[0].deadline) speechQueue.shift();
+  if(!speechQueue.length){window.CopiloteVoice?.setSpeaking?.(false);return;}
   speechPlaying = true;
   window.CopiloteVoice?.setSpeaking?.(true);
-  const a = new Audio('data:audio/mpeg;base64,' + speechQueue.shift());
+  const item = speechQueue.shift();
+  const a = new Audio('data:' + item.mime + ';base64,' + item.audio);
   window.OutputVolume.attach(a);
   let finished = false;
   const done = () => {
     if (finished) return;
     finished = true;
     window.OutputVolume.detach(a);
-    speechPlaying = false;
+    speechPlaying = false;cancelSpeechPlayback=null;
     if(!speechQueue.length) window.CopiloteVoice?.setSpeaking?.(false);
     playNext();
   };
+  cancelSpeechPlayback=()=>{try{a.pause();}catch{}done();};
   a.onended = done; a.onerror = done;
   a.play().catch(done);
 }
 api.on('speak', (m) => {
   if (speechQueue.length > 4) speechQueue.splice(0, speechQueue.length - 2); // ne pas accumuler du retard
-  speechQueue.push(m.audio); playNext();
+  if (!m || typeof m.audio !== 'string') return;
+  if (m.engine && m.engine !== $('sSpeechEngine').value) return;
+  if(m.deadline&&Date.now()>m.deadline)return;
+  speechQueue.push({ audio:m.audio, mime:m.mime === 'audio/wav' ? 'audio/wav' : 'audio/mpeg', deadline:Number(m.deadline)||null }); playNext();
 });
 function showSpeech(st) {
-  speechReady = !!st.ready;
-  // Ouvrir à la première détection d’absence de clé ; ensuite respecter
-  // l’expansion manuelle malgré les mises à jour régulières du statut.
-  if (speechGuideLastReady === null) $('speechGuide').open = !speechReady;
-  else if (speechGuideLastReady && !speechReady) $('speechGuide').open = true;
-  speechGuideLastReady = speechReady;
+  speechReady = !!st.ready && (!st.engine || st.engine===$('sSpeechEngine').value);
+  const azureReady = st.azureReady ?? st.ready;
+  // Le guide reste accessible, sans s'ouvrir automatiquement quand la
+  // préférence est une voix locale. Une clé Azure absente est normale.
+  const localSelected = $('sSpeechEngine').value === 'local';
+  if (speechGuideLastReady === null) $('speechGuide').open = !localSelected && !azureReady;
+  else if (speechGuideLastReady && !azureReady && !localSelected) $('speechGuide').open = true;
+  speechGuideLastReady = azureReady;
+  const lv = st.local || {};
+  const installing = !!lv.installing;
+  const progress = Number(lv.progress);
+  const bytes = Number(lv.downloadBytes);
+  $('speechLocalState').textContent = installing ? 'Installation du pack local…' + (Number.isFinite(progress) ? ' ' + Math.round(progress) + ' %' : '') : lv.error || (lv.ready ? 'Pack local prêt : aucune connexion nécessaire pour la voix.' : 'Pack local pas encore installé.');
+  $('speechLocalInstall').textContent = lv.ready ? 'Pack local installé' : 'Installer le pack local' + (Number.isFinite(bytes)&&bytes>0?' ('+Math.round(bytes/1e6)+' Mo)':'');
+  $('speechLocalInstall').disabled = installing || lv.ready || lv.supported === false;
+  $('speechLocalCancel').classList.toggle('hidden', !installing);
+  $('speechLocalCancel').disabled = !installing;
+  $('speechLocalProg').classList.toggle('hidden', !installing);
+  $('speechLocalProg').querySelector('i').style.width = (Number.isFinite(progress)?Math.min(100,Math.max(0,progress)):0)+'%';
   if (st.voices && st.voices.length && !speechVoices.length) {
     speechVoices = st.voices;
     $('sSpeechVoice').innerHTML = speechVoices.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
     if (settings && settings.speech) $('sSpeechVoice').value = settings.speech.voice;
   }
-  $('speechState').textContent = st.error ? st.error : st.ready
-    ? (st.source === 'ATC' ? 'Voix prête : clé Azure reprise de ton ATC.' : 'Voix prête : clé Azure du copilote.')
+  $('speechState').textContent = (st.azureError || (!localSelected && st.error)) ? (st.azureError || st.error) : azureReady
+    ? ((st.azureSource || st.source) === 'ATC' ? 'Voix prête : clé Azure reprise de ton ATC.' : 'Voix prête : clé Azure du copilote.')
     : 'Pas de clé Azure : ni dans l\'ATC installé, ni ici. Le copilote reste en bulles.';
 }
 api.on('speech:status', showSpeech);

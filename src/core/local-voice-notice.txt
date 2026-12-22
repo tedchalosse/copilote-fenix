@@ -1,0 +1,24 @@
+VOIX LOCALE KOKORO – composants externes optionnels
+
+Le Copilote ne distribue pas les binaires de synthèse, le modèle ou les données eSpeak dans son installateur. Le téléchargement est effectué, exclusivement après action de l’utilisateur, directement depuis les versions officielles k2-fsa. Le programme utilise un exécutable autonome et des arguments locaux, sans liaison avec les bibliothèques du moteur dans le code Copilote. Aucun compte, abonnement ou envoi du texte prononcé vers un service TTS n’est nécessaire.
+
+Kokoro-82M / Hexgrad : poids et voix Apache License 2.0, export ONNX/int8 v0.19 Sherpa.
+https://huggingface.co/hexgrad/Kokoro-82M
+https://k2-fsa.github.io/sherpa/onnx/tts/all/English/kokoro-en-v0_19.html
+Le fichier LICENSE d’origine du modèle reste dans son dossier local.
+
+Sherpa-ONNX : code Apache License 2.0, version v1.13.6, CLI Windows x64 partagée MT CPU.
+https://github.com/k2-fsa/sherpa-onnx/tree/v1.13.6
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.13.6
+Attention : cette version historique utilise notamment eSpeak NG / Piper phonemize. Le fait que le dépôt Sherpa soit annoncé Apache-2.0 ne rend pas les composants GPL Apache-2.0.
+
+eSpeak NG : GPL v3 ou ultérieure, composants et données d’élocution.
+https://github.com/espeak-ng/espeak-ng
+https://github.com/espeak-ng/espeak-ng/blob/master/COPYING
+https://github.com/rhasspy/piper-phonemize
+https://github.com/k2-fsa/sherpa-onnx/issues/3731
+Les paquets officiels sont téléchargés pour usage local, non redistribués par Copilote. Ne pas redistribuer le moteur intégré, ses données ou ses archives sans vérifier et satisfaire toutes les obligations de licence (notamment GPL et sources correspondantes).
+
+ONNX Runtime : Microsoft, licence MIT.
+https://github.com/microsoft/onnxruntime/blob/main/LICENSE
+https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt

@@ -16,3 +16,14 @@ test('guide Azure : seuls les trois identifiants connus ouvrent les URL Microsof
  assert.equal(urls.length,3);
  assert.deepEqual(await openGuidePage('portal',async()=>{throw Error('failure')}),{ok:false});
 });
+test('voix locale : jamais de repli Azure, même si pack indisponible ou erreur',async()=>{
+ const {SpeechOutput}=require('../src/core/speech-output');
+ const events=[];let ready=false;
+ const out=new SpeechOutput({ready:true,speak:async(t,v)=>{events.push(['azure',t,v]);return Buffer.from('mp3')}},{status:()=>({ready}),speak:async(t,v)=>{events.push(['local',t,v]);if(t==='error')throw Error('offline');return Buffer.from('wav')}});
+ assert.equal(await out.speak('hello',{engine:'local'}),null);
+ assert.deepEqual(events,[]);
+ ready=true;const x=await out.speak('gear up',{engine:'local',localVoice:'bf_emma'});assert.equal(x.mime,'audio/wav');assert.equal(x.engine,'local');
+ await assert.rejects(out.speak('error',{engine:'local'}));
+ assert.deepEqual(events,[['local','gear up','bf_emma'],['local','error','bm_george']]);
+ const old=await out.speak('old profile',{});assert.equal(old.engine,'azure');assert.equal(old.mime,'audio/mpeg');
+});

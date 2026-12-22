@@ -214,14 +214,24 @@
       </div>
       <div class="card">
         <div class="cardhead"><span class="label">VOIX ET SONS</span></div>
-        <label class="field check"><input type="checkbox" id="sSpeech"> Le copilote parle (voix Azure de l'ATC)</label>
-        <label class="field"><span>Voix du copilote</span><select id="sSpeechVoice"></select></label>
-        <div class="voicebox">
+        <label class="field check"><input type="checkbox" id="sSpeech"> Le copilote parle</label>
+        <label class="field"><span>Moteur de voix</span><select id="sSpeechEngine"><option value="azure">Azure naturel (Internet, clé Azure)</option><option value="local">Kokoro naturel (hors ligne, gratuit)</option></select></label>
+        <div id="speechLocalBox" class="voicebox hidden">
+          <div class="speech-local-title"><strong>Voix neuronale locale</strong><span class="speech-guide-tag">Sans clé ni abonnement</span></div>
+          <p class="hint">Les phrases sont générées sur ce PC. Aucun texte n'est envoyé à Azure avec ce moteur. Le pack officiel (environ 128 Mo) se télécharge une seule fois après ton accord, puis fonctionne sans Internet. Moteur sherpa-onnx et modèle Kokoro : composants tiers installés séparément.</p>
+          <label class="field" style="margin:0"><span>Voix locale (annonces en anglais)</span><select id="sSpeechLocalVoice"><option value="bm_george">George (anglais britannique)</option><option value="bf_emma">Emma (anglais britannique)</option></select></label>
+          <div id="speechLocalState" role="status" aria-live="polite">Vérification du pack local…</div>
+          <div class="progress hidden" id="speechLocalProg"><i></i></div>
+          <p id="speechLocalNotice" class="hint">Si la voix locale n'est pas prête, le Copilote continue en texte sans basculer vers Azure. La synthèse utilise le processeur (CPU) : la première phrase non mise en cache peut demander plusieurs secondes. Une annonce devenue périmée reste en texte.</p>
+          <div class="row-btns"><button type="button" class="btn" id="speechLocalInstall">Installer le pack local</button><button type="button" class="btn ghost-dark hidden" id="speechLocalCancel">Annuler le téléchargement</button></div>
+        </div>
+        <label class="field" id="speechAzureVoice"><span>Voix Azure du copilote</span><select id="sSpeechVoice"></select></label>
+        <div class="voicebox" id="speechAzureBox">
           <div id="speechState">Voix : vérification…</div>
           <label class="field" style="margin:0"><span>Clé Azure (facultative si déjà configurée dans l'ATC)</span><input type="password" id="sSpeechKey" placeholder="reprise de l'ATC"></label>
           <label class="field" style="margin:0"><span>Région Azure</span><input type="text" id="sSpeechRegion" placeholder="francecentral"></label>
-          <div class="row-btns"><button type="button" class="btn" id="speechTest">Écouter la voix</button></div>
         </div>
+        <div class="row-btns" style="margin-top:10px"><button type="button" class="btn" id="speechTest">Écouter la voix</button><span id="speechTestState" class="hint" role="status" aria-live="polite"></span></div>
         <details id="speechGuide" class="speech-guide" open>
           <summary>Comment avoir une voix naturelle ? <span class="speech-guide-tag">Guide Azure</span></summary>
           <div class="speech-guide-body">
@@ -232,7 +242,7 @@
               </li>
               <li><strong>Crée une ressource Speech.</strong> Sélectionne ton abonnement Azure, un groupe de ressources et un nom. Choisis par exemple <b>France Central</b> et le niveau <b>Gratuit F0</b> s’il est proposé. Vérifie le récapitulatif et les conditions avant de valider toi-même.</li>
               <li><strong>Récupère les paramètres.</strong> Dans la ressource créée, ouvre <b>Clés et point de terminaison</b> et copie la <b>Clé 1</b>. Note aussi la région exacte de ta ressource.</li>
-              <li><strong>Configure ce Copilote.</strong> Coche « Le copilote parle », sélectionne par exemple Rémy ou Vivienne (accent français) ou Ryan (accent britannique), puis colle la clé dans le champ masqué juste au-dessus. Entre <code>francecentral</code> uniquement si ta ressource est en France Central ; sinon sa région réelle. Les annonces restent en anglais.</li>
+              <li><strong>Configure ce Copilote.</strong> Coche « Le copilote parle », choisis le moteur Azure, sélectionne par exemple Rémy ou Vivienne (accent français) ou Ryan (accent britannique), puis colle la clé dans le champ masqué juste au-dessus. Entre <code>francecentral</code> uniquement si ta ressource est en France Central ; sinon sa région réelle. Les annonces restent en anglais.</li>
               <li><strong>Teste.</strong> Clique sur « Écouter la voix ». Si la clé est refusée (401), vérifie clé et région. Une erreur 429 peut indiquer un quota atteint : consulte ton compte Azure.</li>
             </ol>
             <p class="speech-guide-note"><strong>Tarif et sécurité.</strong> Au 22/12/2026, Microsoft annonce 500 000 caractères de synthèse vocale neuronale par mois pour F0. Un compte et un abonnement Azure peuvent être nécessaires ; le niveau F0 et ses limites dépendent de l’offre. Les niveaux payants peuvent générer des frais : vérifie la tarification et ta consommation. Le Copilote ne crée ni abonnement ni ressource et ne paie rien à ta place. Ne partage jamais la clé dans Discord, un journal ou une capture d’écran ; saisis-la uniquement dans tes réglages locaux. La voix Azure nécessite Internet.</p>
