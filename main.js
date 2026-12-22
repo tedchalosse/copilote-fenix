@@ -20,6 +20,7 @@ const profile = require('./src/profiles/fenix-a320.json');
 const { GSX_VARS } = require('./src/core/gsx');
 const { AtcLat } = require('./src/core/atc-lat');
 const { Voice, COPILOT_VOICES, readAtcKey } = require('./src/core/voice');
+const { openGuidePage } = require('./src/core/azure-guide');
 
 const MODEL_URL = 'https://ccoreilly.github.io/vosk-browser/models/vosk-model-small-en-us-0.15.tar.gz';
 
@@ -289,7 +290,9 @@ function createWindow() {
       }, wait);
     });
   }
-  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+  // Pas d’ouverture d'URI arbitraires depuis le renderer. Le guide Azure
+  // utilise exclusivement la liste fixe de pages HTTPS via speech:guide.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 }
 
 app.on('second-instance', (_e, _argv, _cwd, data) => {
@@ -355,6 +358,10 @@ app.whenReady().then(async () => {
   ipcMain.handle('log:open', () => shell.showItemInFolder(logPath));
   ipcMain.handle('log:line', (_e, m) => log('[écran] ' + String(m).slice(0, 300)));
   ipcMain.handle('speech:status', () => speechStatus());
+  ipcMain.handle('speech:guide', (e, page) => {
+    if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return { ok:false };
+    return openGuidePage(page, url => shell.openExternal(url));
+  });
   ipcMain.handle('speech:test', async () => {
     const sp = copilot.settings.speech || {};
     if (!voice.ready) return { ok: false, error: 'Aucune clé Azure : ni dans l\'ATC, ni dans le copilote.' };

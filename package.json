@@ -1,14 +1,14 @@
 {
   "name": "copilote-fenix",
   "productName": "Copilote Fenix",
-  "version": "0.6.0-test.24",
+  "version": "0.6.0-test.25",
   "description": "Copilote virtuel pour le Fenix A320 dans MSFS 2024 (version test)",
   "main": "main.js",
   "author": "Copilote Fenix",
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/approach-monitor.test.js test/apu-taxi.test.js test/atc-lat.test.js test/autobrake-takeoff.test.js test/charts-link.test.js test/checklists.test.js test/commandes.test.js test/debrief.test.js test/demo-flight.test.js test/fcu-appr.test.js test/fcu-autobrake.test.js test/mcdu.test.js test/phases-systems.test.js test/rotation.test.js test/sim.test.js test/takeoff-lights.test.js test/voix.test.js test/descent-supervision.test.js",
+    "test": "node --test test/approach-monitor.test.js test/apu-taxi.test.js test/atc-lat.test.js test/autobrake-takeoff.test.js test/charts-link.test.js test/checklists.test.js test/commandes.test.js test/debrief.test.js test/demo-flight.test.js test/fcu-appr.test.js test/fcu-autobrake.test.js test/mcdu.test.js test/phases-systems.test.js test/rotation.test.js test/sim.test.js test/takeoff-lights.test.js test/voix.test.js test/descent-supervision.test.js test/azure-guide.test.js",
     "dist": "electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {

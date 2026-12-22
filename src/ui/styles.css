@@ -207,3 +207,16 @@ main { background: linear-gradient(rgba(11, 35, 83, .28), rgba(11, 35, 83, .45))
 .approach-checks{display:grid;gap:6px}.approach-row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;font-size:12px;padding:4px 0;border-bottom:1px solid var(--line)}.approach-row b{font-size:11px;max-width:65%;text-align:right;color:var(--muted);font-weight:600}.approach-row.ok b{color:var(--ok)}.approach-row.issue b,.tag.approach-warn{color:var(--warn)}.tag.approach-warn{border:1px solid currentColor}.approach-row.unknown b{color:var(--muted)}
 
 .cldetail{display:block;color:var(--muted);font-size:11px;font-weight:400;margin-top:3px}.clitems .auto{background:var(--soft);color:var(--muted)}.clitems .auto.ok{background:var(--ok-bg);color:var(--ok)}.clitems .auto.warn,.clitems .auto.unknown{color:var(--warn)}.clitems li.manual .st{color:var(--muted)}.clitems li.unknown .st{color:var(--warn)}
+
+/* Guide local Azure : accessible en permanence, sans modifier le moteur vocal. */
+.speech-guide { margin-top:12px; border:1px solid var(--line); border-radius:8px; background:#F7F9FC; color:var(--navy); font-size:13px; overflow:hidden; }
+.speech-guide summary { cursor:pointer; padding:12px; font-weight:700; line-height:1.5; }
+.speech-guide summary:focus-visible { outline:2px solid var(--navy); outline-offset:-2px; }
+.speech-guide-tag { margin-left:6px; font-size:11px; font-weight:600; color:var(--muted); }
+.speech-guide-body { padding:0 12px 12px; line-height:1.5; }
+.speech-guide-body p { margin:8px 0; }
+.speech-guide-body ol { padding-left:22px; margin:10px 0; }
+.speech-guide-body li { margin:10px 0; }
+.speech-guide-body li button { display:block; margin-top:6px; }
+.speech-guide-note { border-left:3px solid var(--navy); background:#fff; padding:10px; }
+.speech-guide-links { margin-top:10px; }

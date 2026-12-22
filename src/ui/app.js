@@ -263,6 +263,18 @@ $('speechTest').addEventListener('click', async () => {
 });
 
 // ---------- voix du copilote (Azure) ----------
+// Les boutons ne transmettent que des identifiants fixes, jamais de clé ni de lien libre.
+let speechGuideLastReady = null;
+document.querySelectorAll('[data-azure-guide]').forEach((button) => {
+  button.addEventListener('click', async () => {
+    const status = $('speechGuideStatus');
+    status.textContent = '';
+    try {
+      const result = await api.openAzureGuide(button.dataset.azureGuide);
+      status.textContent = result?.ok ? 'Page Microsoft ouverte dans ton navigateur.' : 'Impossible d’ouvrir cette page Microsoft.';
+    } catch { status.textContent = 'Impossible d’ouvrir cette page Microsoft.'; }
+  });
+});
 let speechReady = false;
 let speechVoices = [];
 const speechQueue = [];
@@ -291,6 +303,11 @@ api.on('speak', (m) => {
 });
 function showSpeech(st) {
   speechReady = !!st.ready;
+  // Ouvrir à la première détection d’absence de clé ; ensuite respecter
+  // l’expansion manuelle malgré les mises à jour régulières du statut.
+  if (speechGuideLastReady === null) $('speechGuide').open = !speechReady;
+  else if (speechGuideLastReady && !speechReady) $('speechGuide').open = true;
+  speechGuideLastReady = speechReady;
   if (st.voices && st.voices.length && !speechVoices.length) {
     speechVoices = st.voices;
     $('sSpeechVoice').innerHTML = speechVoices.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
