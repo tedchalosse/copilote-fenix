@@ -132,3 +132,21 @@ test('optional read-only extra telemetry is isolated from base flight/LOC packet
   const unsupported=new Sim(()=>{});unsupported.handle={addToDataDefinition(id){if(id===6)throw Error('not supported');},requestDataOnSimObject(){}};
   unsupported._define();assert.equal(unsupported.monitorDefined,false);unsupported._request();
 });
+
+
+test('persistent measured critical deviations cause one go-around recommendation per gate; no flight control is commanded',()=>{
+ const m=new ApproachMonitor(),flight={},t=100000,ctx=n=>context(t+n,flight);
+ m.observeMcdu(screen(),ctx(0),t);
+ const calls=[];
+ for(let n=0;n<=6000;n+=500){const h=1050-n/15;const r=m.update(sample(t+n,h,{vs:-1200,lv:{...lv,S_FC_FLAPS:2}}),ctx(n),t+n);if(r.callout)calls.push(r.callout);}
+ assert.equal(calls.filter(x=>/Remise des gaz recommandée/.test(x.fr)).length,1);assert.match(calls.find(x=>/recommandée/.test(x.fr)).fr,/décision au pilote/);
+ for(let n=6500;n<=10000;n+=500){const h=1050-n/15;const r=m.update(sample(t+n,h,{vs:-1200,lv:{...lv,S_FC_FLAPS:2}}),ctx(n),t+n);if(r.callout)calls.push(r.callout);}
+ assert.equal(calls.filter(x=>/Remise des gaz recommandée/.test(x.fr)).length,2);
+});
+test('unknown measurements and single transients never produce a go-around recommendation',()=>{
+ const m=new ApproachMonitor(),flight={},t=100000,ctx=n=>context(t+n,flight);
+ const calls=[];
+ for(let n=0;n<=5000;n+=500){const patch=n===500?{vs:-1200,lv:{...lv,S_FC_FLAPS:2}}:{monitor:null,appr:null,lv:{}}; // missing RA switch also prevents false crossing
+ const r=m.update(sample(t+n,1050-n/20,patch),ctx(n),t+n);if(r.callout)calls.push(r.callout);}
+ assert.equal(calls.filter(x=>/Remise des gaz recommandée/.test(x.fr)).length,0);
+});

@@ -155,6 +155,8 @@ class Copilot extends EventEmitter {
       this.mcduInfo.td = null;
     }
     const armed = this.flight.descentArmed;
+    const verify = this.flight.descentVerify;
+    if (verify && (!st || planChanged || st.snapshot?.telemetryFresh!==false && Number(st.clearedFt) !== verify.ft)) delete this.flight.descentVerify;
     if (armed && (!st || planChanged || st.snapshot?.telemetryFresh!==false && Number(st.clearedFt) !== armed.ft)) {
       delete this.flight.descentArmed;
       this.log('Descente gérée désarmée : la clairance ou le vol a changé.');
@@ -228,7 +230,7 @@ class Copilot extends EventEmitter {
     this.flight.approachRevision=(this.flight.approachRevision||0)+1;
     this.flight.goAroundCount=(this.flight.goAroundCount||0)+1;
     for(const k of ['realLanding','tdT','spl','rev','decel','c70','posclimb','gearUpT','taxiLtOff','c1000','config1500',
-      'perfAppr','perfNextCheck','perfUnavailable','minAgl','fcuApprOffer','fcuApprEvidence','apprActivated','appr-remind','descentArmed'])delete this.flight[k];
+      'perfAppr','perfNextCheck','perfUnavailable','minAgl','fcuApprOffer','fcuApprEvidence','apprActivated','appr-remind','descentArmed','descentVerify','descentCommanded','approachPreparation'])delete this.flight[k];
     // Une ancienne clairance de descente ne doit pas être rejouée lors de la remise de gaz.
     this.atcHandledFt=Number(this.atcLat?.clearedFt);
     this.mcduInfo.decel=null;this.mcduInfo.td=null;
@@ -675,6 +677,7 @@ class Copilot extends EventEmitter {
     this._maybeStartRotation(s);
     this._updatePhase(s);
     this._monitorApproach(s);
+    this._verifyManagedDescent(s);
     this.watchAutobrake(s);
     if (!this.paused && this.flight.descentArmed)
       this._engageManagedDescent().catch(e => this.log('Descente gérée : ' + e.message));
@@ -953,6 +956,7 @@ class Copilot extends EventEmitter {
     }
 
     if(p==='DESCENT'||p==='APPROACH')this._maybeFcuAppr(s);
+    if (p === 'DESCENT' || p === 'APPROACH') this._approachPreparation(s);
     if (p === 'APPROACH') this._approachConfig(s);
 
     if (p === 'LANDING') {
@@ -1001,20 +1005,44 @@ class Copilot extends EventEmitter {
     });
   }
 
+  // Conservative advisory limits for the existing Fenix A320 control profile.
+  // They are not inferred VFE/VLS and no speed/airbrake command is issued.
+  _approachPreparation(s) {
+    if (!this._freshState() || this.profile?.id !== 'fenix-a320' || s.onGround !== false ||
+        !Number.isFinite(s.agl) || !Number.isFinite(s.ias) || !Number.isFinite(s.vs) ||
+        s.vs > 250 || s.agl < 1000 || s.agl > 7500) return;
+    const rev = this.flight.approachRevision || 0;
+    if (this.flight.approachPreparation?.rev !== rev) this.flight.approachPreparation = {rev,keys:new Set()};
+    const keys=this.flight.approachPreparation.keys;
+    const f=s.lv?.S_FC_FLAPS, g=s.lv?.S_MIP_GEAR;
+    const remind=(key,en,fr)=>{if(!keys.has(key)){keys.add(key);this.say(en,fr);}};
+    if(f===0&&s.agl<=7500&&s.ias>225) remind('f1','Prepare to reduce speed for flaps one',`Approche à préparer : ${Math.round(s.ias)} kt. Réduis la vitesse avant volets 1 (seuil de proposition 225 kt).`);
+    else if(f===1&&s.agl<=5500&&s.ias>198) remind('f2','Prepare to reduce speed for flaps two',`Volets 1, ${Math.round(s.ias)} kt. Prépare la réduction pour volets 2 (seuil 198 kt).`);
+    if(s.agl<=3000&&g===0) remind('gear','Prepare landing gear and configuration','Train encore rentré à moins de 3000 pieds sol. Prépare la configuration atterrissage.');
+  }
+
   _approachConfig(s) {
-    const v = this.view;
-    const a = this.settings.auto;
-    const inAppr = () => this.phase === 'APPROACH' && this.state?.onGround===false;
-    if (s.agl < 6500 && v.flaps === 0 && s.ias <= 225) {
-      this.ask('flaps-1-dn', 'Flaps one?', 'Volets 1 ?', { auto: a.flaps, valid: () => this._freshState() && inAppr() && this.view.flaps === 0 && this.state.agl<6500 && this.state.ias<=225, onYes: () => this.cmd('flaps 1') });
-    } else if (s.agl < 5000 && v.flaps === 1 && s.ias <= 198) {
-      this.ask('flaps-2-dn', 'Flaps two?', 'Volets 2 ?', { auto: a.flaps, valid: () => this._freshState() && inAppr() && this.view.flaps === 1 && this.state.agl<5000 && this.state.ias<=198, onYes: () => this.cmd('flaps 2') });
-    } else if (s.agl < 2500 && v.flaps >= 2 && v.gear === 'up') {
-      this.ask('gear-down', 'Gear down?', 'Je sors le train ?', { auto: a.gear, valid: () => this._freshState() && inAppr() && this.view.gear === 'up' && this.state.agl<2500 && this.view.flaps>=2, onYes: () => this.cmd('gear down') });
-    } else if (v.gear === 'down' && v.flaps === 2 && s.ias <= 183) {
-      this.ask('flaps-3-dn', 'Flaps three?', 'Volets 3 ?', { auto: a.flaps, valid: () => this._freshState() && inAppr() && this.view.flaps === 2 && this.view.gear==='down' && this.state.ias<=183, onYes: () => this.cmd('flaps 3') });
-    } else if (v.gear === 'down' && v.flaps === 3 && this.settings.landingFlaps === 'FULL' && s.ias <= 175) {
-      this.ask('flaps-full-dn', 'Flaps full?', 'Volets FULL ?', { auto: a.flaps, valid: () => this._freshState() && inAppr() && this.view.flaps === 3 && this.view.gear==='down' && this.settings.landingFlaps==='FULL' && this.state.ias<=175, onYes: () => this.cmd('flaps FULL') });
+    const a=this.settings.auto, flight=this.flight, revision=flight.approachRevision||0;
+    // Never queue a last-second catch-up configuration or extend during a climb/go-around.
+    // Revalidate the exact source position and speed at delayed acceptance AND the write.
+    const inAppr=()=>this.flight===flight&&(flight.approachRevision||0)===revision&&this._freshState()&&
+      this.phase==='APPROACH'&&this.state?.onGround===false&&this.profile?.id==='fenix-a320'&&
+      Number.isFinite(this.state.agl)&&this.state.agl>500&&Number.isFinite(this.state.vs)&&this.state.vs<=250&&
+      Number.isFinite(this.state.ias)&&this.state.ias>80;
+    const offer=(id,en,fr,kind,cmd,condition,source,target)=>{
+      const key=kind==='gear'?'S_MIP_GEAR':'S_FC_FLAPS';
+      const valid=()=>inAppr()&&condition(this.state,this.state.lv||{});
+      const authorization=()=>{if(!inAppr())return false;const l=this.state.lv||{};return condition(this.state,l)||l[key]===target&&condition(this.state,{...l,[key]:source});};
+      if(!valid())return;
+      this.ask(id,en,fr,{auto:a[kind],valid,onYes:()=>valid()?this.cmd(cmd,authorization):null});
+    };
+    if(inAppr()){
+      const f=s.lv?.S_FC_FLAPS, g=s.lv?.S_MIP_GEAR;
+      if(f===0&&s.agl<6500&&s.ias<=225)offer('flaps-1-dn','Flaps one?','Volets 1 ?','flaps','flaps 1',(x,l)=>l.S_FC_FLAPS===0&&x.agl<6500&&x.ias<=225,0,1);
+      else if(f===1&&s.agl<5000&&s.ias<=198)offer('flaps-2-dn','Flaps two?','Volets 2 ?','flaps','flaps 2',(x,l)=>l.S_FC_FLAPS===1&&x.agl<5000&&x.ias<=198,1,2);
+      else if(f>=2&&f<=4&&s.agl<2500&&g===0&&s.ias<=198)offer('gear-down','Gear down?','Je sors le train ?','gear','gear down',(x,l)=>l.S_MIP_GEAR===0&&Number.isInteger(l.S_FC_FLAPS)&&l.S_FC_FLAPS>=2&&l.S_FC_FLAPS<=4&&x.agl<2500&&x.ias<=198,0,1);
+      else if(g===1&&f===2&&s.ias<=183)offer('flaps-3-dn','Flaps three?','Volets 3 ?','flaps','flaps 3',(x,l)=>l.S_MIP_GEAR===1&&l.S_FC_FLAPS===2&&x.ias<=183,2,3);
+      else if(g===1&&f===3&&this.settings.landingFlaps==='FULL'&&s.ias<=175)offer('flaps-full-dn','Flaps full?','Volets FULL ?','flaps','flaps FULL',(x,l)=>l.S_MIP_GEAR===1&&l.S_FC_FLAPS===3&&x.ias<=175&&this.settings.landingFlaps==='FULL',3,4);
     }
     if (s.agl > 1000 && s.agl <= 1500 && s.vs < 0 && !this.flight.config1500) {
       this.flight.config1500 = true;
@@ -1022,7 +1050,6 @@ class Copilot extends EventEmitter {
       if (issues.length) this.warn('Landing configuration, ' + issues.map(([en]) => en).join(', '),
         'Vérifie la configuration avant mille pieds, ' + issues.map(([, fr]) => fr).join(', '));
     }
-
   }
 
   landingConfiguration(s) {
@@ -1155,10 +1182,51 @@ class Copilot extends EventEmitter {
       return true;
     }
     const sent = await this.ac.pushAltitude();
+    if (this.flight===flight&&this._managedClearanceValid(record.ft,record.plan)) {
+      flight.descentCommanded={ft:record.ft,plan:record.plan};
+      if (sent) flight.descentVerify={ft:record.ft,plan:record.plan,started:Date.now(),alt:this.state.alt,last:null,first:null,count:0,negative:null};
+    }
     this.log(`Descente gérée : ALT poussé pour ${record.ft} ft, résultat de la commande ${sent ? 'envoyée' : 'échec'}.`);
+    if(this.flight!==flight||!this._managedClearanceValid(record.ft,record.plan))return true;
     if (sent) this.say('Managed descent selected, check DES', 'Bouton ALT poussé. Vérifie que le FMA affiche DES.');
     else this.warn('Unable to push ALT, check FCU', 'Je n’ai pas pu pousser ALT. Vérifie le FCU.');
     return true;
+  }
+
+  // A SimConnect ALT push acknowledges a command, not the Fenix FMA. Check
+  // the actual, sustained vertical motion and FCU display, then ask for the FMA
+  // cross-check. Never force OP DES, repeat the push, or declare the mode from VS.
+  _verifyManagedDescent(s, now=Date.now()) {
+    const flight=this.flight,r=flight.descentVerify;
+    if(!r)return;
+    const st=this.atcLat;
+    if(!st||this.atc!=='atclat'||this.paused||s?.onGround!==false||
+       !['CLIMB','CRUISE','DESCENT'].includes(this.phase)||clearancePlanKey(st)!==r.plan||
+       (st.snapshot?.telemetryFresh!==false&&Number(st.clearedFt)!==r.ft)) {delete flight.descentVerify;return;}
+    if(Number.isFinite(s.alt)&&s.alt<=r.ft+300){delete flight.descentVerify;return;}
+    const fresh=Number.isFinite(s.t)&&s.t>=r.started&&now-s.t>=0&&now-s.t<=2000&&
+      now-this.atcLatRecu>=0&&now-this.atcLatRecu<=4000&&st.snapshot?.telemetryFresh!==false;
+    if(!fresh)return;
+    if(!Number.isFinite(s.alt)||!Number.isFinite(s.vs)||!Number.isFinite(s.lv?.N_FCU_ALTITUDE)||s.lv.N_FCU_ALTITUDE<=0){
+      if(now-r.started>=20000){delete flight.descentVerify;this.warn('Unable to confirm descent, check the FMA','Données FCU ou verticales indisponibles : vérifie DES au FMA ; aucun nouvel appui automatique.');}
+      return;
+    }
+    if(Math.abs(s.lv.N_FCU_ALTITUDE-r.ft)>=50){delete flight.descentVerify;this.warn('FCU altitude changed, check vertical mode','Altitude FCU modifiée : contrôle de descente interrompu. Vérifie le FMA.');return;}
+    if(r.last!==null&&s.t<=r.last)return;
+    if(r.last===null||s.t-r.last>2000){r.first=s.t;r.count=0;r.negative=null;}
+    r.last=s.t;r.count++;
+    if(s.vs<=-300){if(!r.negative)r.negative={at:s.t,alt:s.alt,count:1};else r.negative.count++;}
+    else r.negative=null;
+    const n=r.negative;
+    if(n&&n.count>=3&&s.t-n.at>=3000&&n.alt-s.alt>=35){
+      delete flight.descentVerify;this.say('Descent observed, confirm DES on the FMA','Descente effective observée. Confirme DES au FMA ; le mode Fenix n’est pas lu directement.');return;
+    }
+    if(now-r.started>=20000){
+      delete flight.descentVerify;
+      const continuous=r.count>=4&&s.t-r.first>=6000;
+      this.warn(continuous?'Descent not confirmed, check DES on the FMA':'Unable to confirm descent, check the FMA',
+        continuous?'Aucune descente soutenue confirmée après ALT PUSH. Vérifie DES au FMA et la trajectoire ; aucun nouvel appui automatique.':'Impossible de confirmer la descente avec ces trames. Vérifie le FMA ; aucun nouvel appui automatique.');
+    }
   }
 
   _mcduLogic(s) {
@@ -1167,7 +1235,8 @@ class Copilot extends EventEmitter {
     const a = this.settings.auto;
     const atc = this.atc;
     const now = Date.now();
-    const scanEvery = (this.phase === 'CRUISE' ? 90000 : 60000) / this.timeScale;
+    const imminent=info.td&&Number.isFinite(info.td.mins)&&info.td.mins>=-5&&info.td.mins<=10;
+    const scanEvery = (this.phase === 'CRUISE' && (imminent||this.flight.descentArmed) ? 30000 : this.phase === 'CRUISE' ? 90000 : 60000) / this.timeScale;
     if (now - this.mcduInfo.lastScan > scanEvery && !this.pending && s.alt > 3000 && !mcdu.isPerfApprPage(this.mcduScreen)) this._scanFlightPlan();
 
     // Palier (S/C)
@@ -1203,7 +1272,7 @@ class Copilot extends EventEmitter {
     }
 
     // Top of descent
-    if (info.td && info.td.mins !== null && this.phase === 'CRUISE') {
+    if (info.td && info.td.mins !== null && this.phase === 'CRUISE'&&now-this.mcduInfo.td?.seenAt>=0&&now-this.mcduInfo.td?.seenAt<=180000&&info.td.mins>=-5) {
       const key = 'td' + info.td.utc.h + info.td.utc.m;
       if (info.td.mins <= 2.5 && info.td.mins > 0) {
         this.once(key + 'pre', () => {
@@ -1217,9 +1286,9 @@ class Copilot extends EventEmitter {
         if (!this.flight.descentArmed) this.say('Top of descent', 'Nous sommes au point de descente');
       });
       if (info.td.mins <= -1.5 && s.vs > -300) this.once(key + 'late', () => {
-        if (this.flight.descentArmed) return;
+        if (this.flight.descentArmed || this.flight.descentVerify || this.flight.descentCommanded?.plan===clearancePlanKey(this.atcLat)&&this.flight.descentCommanded?.ft===Number(this.atcLat?.clearedFt)) return;
         this.warn('We are past top of descent', 'On a dépassé le point de descente');
-        if (atc === 'atclat') this.ask('atc-descent', 'Request descent?', 'Je demande la descente au contrôle ?', { auto: a.stepClimb, valid: () => this.phase === 'CRUISE', onYes: () => this.requestAtc('descent') });
+        if (atc === 'atclat'&&this.atcLat?.snapshot?.telemetryFresh!==false&&Number(this.atcLat?.clearedFt)>=s.alt-100) this.ask('atc-descent', 'Request descent?', 'Je demande la descente au contrôle ?', { auto: a.stepClimb, valid: () => this._freshState()&&this.phase==='CRUISE'&&this.atc==='atclat'&&Date.now()-this.atcLatRecu<=4000&&this.atcLat?.snapshot?.telemetryFresh!==false&&Number(this.atcLat?.clearedFt)>=this.state.alt-100, onYes: () => this.requestAtc('descent') });
       });
     }
 
@@ -1779,7 +1848,8 @@ class Copilot extends EventEmitter {
   }
 
   // ---------- ordres du pilote (boutons ou voix) ----------
-  async cmd(raw) {
+  async cmd(raw, authorization = () => true) {
+    if(!authorization())return;
     const c = String(raw || '').toLowerCase().trim().replace(/\s+/g, ' ');
     this.log(`Ordre : ${c}`);
     const fm = c.match(/^flaps (0|1|2|3|full|zero|one|two|three)$/);
@@ -1799,10 +1869,11 @@ class Copilot extends EventEmitter {
     }
     if (c === 'gear down') {
       const flight=this.flight, revision=flight.approachRevision||0;
-      const valid=()=>this.flight===flight&&(flight.approachRevision||0)===revision&&this._freshState();
-      if(!await this._confirmed('gear','down',valid))return this.warn('Check gear lever','Levier du train non confirmé.');
+      const context=()=>this.flight===flight&&(flight.approachRevision||0)===revision&&this._freshState();
+      const valid=()=>context()&&authorization();
+      if(!authorization()||!await this._confirmed('gear','down',valid))return this.warn('Check gear lever','Levier du train non confirmé.');
       this.say('Gear lever down','Levier du train sur DOWN vérifié.');
-      const inApproach=()=>valid()&&this.state.onGround===false&&['DESCENT','APPROACH'].includes(this.phase);
+      const inApproach=()=>context()&&this.state.onGround===false&&['DESCENT','APPROACH'].includes(this.phase);
       if (inApproach()) {
         await wait(1500);
         if(!inApproach())return;
@@ -1818,8 +1889,9 @@ class Copilot extends EventEmitter {
     if (fm) {
       const name = map[fm[1]] || fm[1].toUpperCase();
       const flight=this.flight, revision=flight.approachRevision||0;
-      const valid=()=>this.flight===flight&&(flight.approachRevision||0)===revision&&this._freshState();
-      if(!await this._confirmed('flaps',name,valid))return this.warn('Check flap lever','Position du sélecteur volets non confirmée.');
+      const valid=()=>this.flight===flight&&(flight.approachRevision||0)===revision&&this._freshState()&&
+        authorization();
+      if(!authorization()||!await this._confirmed('flaps',name,valid))return this.warn('Check flap lever','Position du sélecteur volets non confirmée.');
       return this.say(`Flaps ${FLAP_WORDS[name] || name}`, `Sélecteur volets ${name} vérifié`);
     }
     const simple=[
@@ -1951,3 +2023,4 @@ class Copilot extends EventEmitter {
 }
 
 module.exports = { Copilot, DEFAULT_SETTINGS, PHASES, PHASE_FR, CHECKLISTS, mergeSettings };
+

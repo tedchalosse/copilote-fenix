@@ -143,6 +143,7 @@ class ApproachMonitor {
   reset() {
     this.flight=null; this.flightRevision=0; this.key=''; this.vapp=null; this.prev=null;
     this.gates=new Set(); this.alerted=new Set(); this.pendingIssues=new Map();
+    this.criticalSince=new Map(); this.recommended=new Set();
     this.lastSample=null; this.active=false; this.lastIssueAt=0;
   }
   _context(ctx) {
@@ -154,7 +155,7 @@ class ApproachMonitor {
   }
   _clearEpisode({dropVapp=false}={}) {
     this.prev=null; this.lastSample=null; this.gates.clear();this.alerted.clear();
-    this.pendingIssues.clear(); this.active=false;this.lastIssueAt=0;
+    this.pendingIssues.clear(); this.criticalSince.clear();this.recommended.clear();this.active=false;this.lastIssueAt=0;
     if(dropVapp)this.vapp=null;
   }
   observeMcdu(screen,ctx={},now=this.now()) {
@@ -180,7 +181,7 @@ class ApproachMonitor {
     if(!height || !inRange(s.ias,60,350)) {
       // No call on missing, stale or incompatible samples. A gap does NOT establish
       // a height crossing or clear gates already spoken.
-      this.prev=null;this.lastSample=null;this.pendingIssues.clear();
+      this.prev=null;this.lastSample=null;this.pendingIssues.clear();this.criticalSince.clear();
       return {report:{...inactive('partial').report,active:true,unknown:['Hauteur radio/AGL, IAS ou fraîcheur des données non confirmées'],at:now},callout:null};
     }
     this.active=true;
@@ -189,7 +190,7 @@ class ApproachMonitor {
     const vapp=fresh(this.vapp?.at,now,MAX_VAPP_AGE)?this.vapp.speed:null;
     // Leave flare and touchdown to existing landing callouts.
     if(h <= 50 || h>1500) {
-      this.prev=null;this.lastSample=null;this.pendingIssues.clear();
+      this.prev=null;this.lastSample=null;this.pendingIssues.clear();this.criticalSince.clear();
       return {report:{...inactive('pending').report,active:true,heightFt:Math.round(h),heightSource:height.source,vapp,at:now},callout:null};
     }
     const checks=[checkGear(s,extra),checkFlaps(s,ctx.landingFlaps),checkSpoilers(s),checkAutobrake(s,ctx.autobrakeLanding),checkSpeed(s,vapp),checkVs(s),checkIls(s,extra,ctx,now)];
@@ -205,7 +206,22 @@ class ApproachMonitor {
     this.lastSample=s.t; this.prev={h,t:s.t,source:height.source};
     const coherent=prev && s.t-prev.t>0 && s.t-prev.t<=1500 && prev.source===height.source &&
       prev.h>=h && prev.h-h<=150 && inRange(s.vs,-6000,-10);
-    if(!coherent){this.pendingIssues.clear();return{report,callout:null};}
+    // Critical measured criteria only, and sustained for at least 1.5 seconds.
+    // Missing information, selected autobrake/spoilers alone, and a modest
+    // overspeed versus VAPP (GS mini is not directly available) do not trigger it.
+    if(!coherent){this.pendingIssues.clear();this.criticalSince.clear();}
+    const critical=issues.filter(c=>['gear','flaps','vs','ils'].includes(c.id)||c.id==='speed'&&finite(vapp)&&(s.ias<vapp-5||s.ias>vapp+20));
+    const idsCritical=new Set(critical.map(c=>c.id));
+    for(const id of this.criticalSince.keys())if(!idsCritical.has(id))this.criticalSince.delete(id);
+    for(const c of critical)if(!this.criticalSince.has(c.id))this.criticalSince.set(c.id,s.t);
+    const readyCritical=critical.filter(c=>s.t-this.criticalSince.get(c.id)>=1500);
+    if(!coherent)return{report,callout:null};
+    const advise=(gate,callout)=>{
+      if(!gate||!readyCritical.length||this.recommended.has(gate))return callout;
+      this.recommended.add(gate);
+      return {kind:'warn',en:callout.en+'. Unstable indications, go around recommended',
+        fr:callout.fr+' ; écarts persistants. Remise des gaz recommandée (simulation ; décision au pilote).'};
+    };
     const crossed=GATES.find(g=>!this.gates.has(g)&&prev.h>g&&h<=g);
     if(crossed) {
       this.gates.add(crossed);
@@ -214,9 +230,9 @@ class ApproachMonitor {
       const relevant=issues.length?issues:unknown;
       for(const i of issues)this.alerted.add(i.id);
       this.pendingIssues.clear();this.lastIssueAt=s.t;
-      return {report,callout:{kind:issues.length?'warn':'callout',
+      return {report,callout:advise(crossed,{kind:issues.length?'warn':'callout',
         en:n+(issues.length?', check approach. '+issues.map(c=>c.en).join('. '):unknown.length?', monitored checks incomplete':', monitored checks consistent'),
-        fr:head+(issues.length?'écarts mesurés : '+issues.map(c=>c.fr).join(' ; ')+(unknown.length?' · autres données non confirmées':''):unknown.length?'contrôle partiel, '+relevant.map(c=>c.fr).join(' ; '):'critères surveillés cohérents (contrôle partiel de simulation, vérifier le reste)')}};
+        fr:head+(issues.length?'écarts mesurés : '+issues.map(c=>c.fr).join(' ; ')+(unknown.length?' · autres données non confirmées':''):unknown.length?'contrôle partiel, '+relevant.map(c=>c.fr).join(' ; '):'critères surveillés cohérents (contrôle partiel de simulation, vérifier le reste)')})};
     }
     // A sustained new observed deviation below the gate deserves one advisory callout per
     // item/attempt. Simultaneous deviations are grouped, with a quiet interval.
@@ -227,13 +243,17 @@ class ApproachMonitor {
         if(!this.pendingIssues.has(c.id))this.pendingIssues.set(c.id,s.t);
       }
       const ready=issues.filter(c=>!this.alerted.has(c.id)&&s.t-this.pendingIssues.get(c.id)>=1500);
-      if(ready.length&&s.t-this.lastIssueAt>=2500){
+      const gate=this.gates.has(500)?500:this.gates.has(1000)?1000:null;
+      const recommend=gate&&readyCritical.length&&!this.recommended.has(gate);
+      if((ready.length||recommend)&&s.t-this.lastIssueAt>=2500){
         for(const c of ready){this.alerted.add(c.id);this.pendingIssues.delete(c.id);}
         this.lastIssueAt=s.t;
-        return {report,callout:{kind:'warn',en:'Check approach. '+ready.map(c=>c.en).join('. '),fr:'Approche, nouvel écart mesuré : '+ready.map(c=>c.fr).join(' ; ')}};
+        const measured=ready.length?ready:readyCritical;
+        return {report,callout:advise(gate,{kind:'warn',en:'Check approach. '+measured.map(c=>c.en).join('. '),fr:'Approche, '+(ready.length?'nouvel écart mesuré : ':'écart persistant : ')+measured.map(c=>c.fr).join(' ; ')})};
       }
     }
     return {report,callout:null};
   }
 }
 module.exports={ApproachMonitor,MONITOR_VARS,parseDisplayedVapp,observedHeight,checkIls};
+
