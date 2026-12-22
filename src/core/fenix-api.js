@@ -93,6 +93,7 @@ class FenixApi extends EventEmitter {
 
   /** Abonnement aux deux écrans MCDU. Se reconnecte tout seul. */
   start() {
+    if(this.ws&&!this._stopped)return;
     this._stopped = false;
     this._connect();
   }
@@ -100,7 +101,8 @@ class FenixApi extends EventEmitter {
   stop() {
     this._stopped = true;
     clearTimeout(this._retry);
-    if (this.ws) this.ws.terminate();
+    const ws=this.ws;this.ws=null;this.screens={1:null,2:null};this._setConnected(false);
+    if(ws)ws.terminate();
   }
 
   _setConnected(v) {
@@ -111,7 +113,7 @@ class FenixApi extends EventEmitter {
   }
 
   _connect() {
-    if (this._stopped) return;
+    if (this._stopped||this.ws) return;
     let ws;
     try {
       ws = new WebSocket(`ws://${HOST}:${PORT}${PATH}`, 'graphql-transport-ws');
@@ -121,9 +123,11 @@ class FenixApi extends EventEmitter {
     }
     this.ws = ws;
     ws.on('open', () => {
+      if(this._stopped||this.ws!==ws)return;
       ws.send(JSON.stringify({ type: 'connection_init' }));
     });
     ws.on('message', (raw) => {
+      if(this._stopped||this.ws!==ws)return;
       let msg;
       try { msg = JSON.parse(raw.toString()); } catch { return; }
       if (msg.type === 'connection_ack') {

@@ -13,7 +13,7 @@
   <div class="brand">
     <span class="flag" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="name">COPILOTE</span>
-    <span class="sub">Fenix A320 · version test</span>
+    <span class="sub" id="profileBrand">Fenix A320 · version test</span>
   </div>
   <div class="chips">
     <span class="chip" id="chipSim"><b class="dot"></b><span>MSFS 2024</span></span>
@@ -50,7 +50,7 @@
 <main>
   <!-- EN VOL -->
   <section class="page active" id="page-vol">
-    <div class="card phasebar">
+    <div class="card phasebar" data-fenix-only>
       <div class="phasehead">
         <span class="label">PHASE DE VOL</span>
         <span class="flightdata" id="flightData">—</span>
@@ -60,7 +60,7 @@
 
     <div class="cols">
       <div class="col main">
-        <div class="card pending hidden" id="pending">
+        <div class="card pending hidden" id="pending" data-fenix-only>
           <div class="ring" id="pendingRing"><span id="pendingSec">10</span></div>
           <div class="ptext">
             <div class="plabel" id="pendingLabel">EN ATTENTE DE TA RÉPONSE</div>
@@ -73,6 +73,20 @@
           </div>
         </div>
 
+        <section class="card hidden" id="a350Panel" aria-label="Profil avion consultatif">
+          <div class="cardhead"><span class="label" id="a350Name">PROFIL A350-900 V2 · LECTURE SEULE</span><span id="a350Tag" class="tag">En attente</span></div>
+          <p id="a350Identity" class="hint" aria-live="polite">Aucune identité validée.</p>
+          <p class="hint">Simulation uniquement. Le Copilote n'envoie aucune commande à cet avion. Les systèmes, FMS, TOD, vitesses V et modes propriétaires restent à vérifier dans le cockpit.</p>
+          <div class="row-btns">
+            <button type="button" class="btn primary hidden" id="a350Confirm">Je confirme iniBuilds A350-900 V2 (iniManager)</button>
+            <button type="button" class="btn ghost-dark hidden" id="a350Diagnostic">Exporter le diagnostic local</button>
+            <span class="hint" role="status" id="a350ActionState"></span>
+          </div>
+          <div id="a350Telemetry" class="a350-telemetry" aria-live="polite"></div>
+          <h3 id="a350Phase">Phase inconnue</h3>
+          <ul id="a350Observations" class="a350-observations"></ul>
+          <p class="hint">Indications MSFS générales, sans checklist constructeur certifiée ni validation automatique.</p>
+        </section>
         <div class="card feedcard">
           <div class="cardhead">
             <span class="label">LE COPILOTE</span>
@@ -81,7 +95,7 @@
           <div class="feed" id="feed" aria-live="polite"></div>
         </div>
 
-        <div class="card mcducard">
+        <div class="card mcducard" data-fenix-only>
           <div class="cardhead">
             <span class="label">LECTURE MCDU · CÔTÉ DROIT</span>
             <span class="tag" id="mcduTag">En attente</span>
@@ -99,7 +113,7 @@
         </div>
       </div>
 
-      <aside class="col side">
+      <aside class="col side" data-fenix-only>
         <div class="card">
           <div class="cardhead"><span class="label">ÉTAT DE L'AVION</span></div>
           <div class="tiles" id="tiles"></div>
@@ -168,7 +182,8 @@
 
   <!-- CHECKLISTS -->
   <section class="page" id="page-checklists">
-    <div class="cols">
+    <div class="card hidden" id="a350Checklist"><div class="cardhead"><span class="label">A350 · SUGGESTIONS CONSULTATIVES</span></div><p class="hint">Utilise les checklists de ton avion. Les indications ci-dessous ne cochent aucune ligne automatiquement.</p><ul id="a350ChecklistItems" class="a350-observations"></ul></div>
+    <div class="cols" data-fenix-only>
       <div class="col side narrow">
         <div class="card">
           <div class="cardhead"><span class="label">CHOISIR UNE CHECKLIST</span></div>
@@ -191,15 +206,15 @@
   <section class="page" id="page-reglages">
     <div class="cols three">
       <div class="card">
-        <div class="cardhead"><span class="label">SI JE NE RÉPONDS PAS</span></div>
+        <div data-fenix-only><div class="cardhead"><span class="label">SI JE NE RÉPONDS PAS</span></div>
         <label class="field"><span>Délai d'attente <b id="timeoutVal">10 s</b></span><input type="range" min="3" max="30" id="sTimeout"></label>
-        <div class="checks" id="autoChecks"></div>
+        <div class="checks" id="autoChecks"></div></div>
         <label class="field check"><input type="checkbox" id="sTestChannel"> Recevoir les versions test (mises à jour en avant-première)</label>
-        <label class="field check"><input type="checkbox" id="sWatchMcdu"> Surveiller le MCDU (TOD, paliers, phase d'approche)</label>
-        <label class="field check"><input type="checkbox" id="sApproachMonitor"> Surveiller l’approche (annonces uniquement)</label>
-        <label class="field check"><input type="checkbox" id="sApu"> Démarrer l'APU après l'atterrissage</label>
+        <label class="field check" data-fenix-only><input type="checkbox" id="sWatchMcdu"> Surveiller le MCDU (TOD, paliers, phase d'approche)</label>
+        <label class="field check" data-fenix-only><input type="checkbox" id="sApproachMonitor"> Surveiller l’approche (annonces uniquement)</label>
+        <label class="field check" data-fenix-only><input type="checkbox" id="sApu"> Démarrer l'APU après l'atterrissage</label>
       </div>
-      <div class="card">
+      <div class="card" data-fenix-only>
         <div class="cardhead"><span class="label">VOL</span></div>
         <div class="grid2">
           <label class="field"><span>Altitude de transition (ft)</span><input type="number" id="sTA" step="500"></label>
@@ -254,7 +269,7 @@
           </div>
         </details>
         <label class="field check" style="margin-top:12px"><input type="checkbox" id="sSounds"> Petits sons des annonces (si pas de voix)</label>
-        <label class="field check"><input type="checkbox" id="sVoice"> Donner les ordres à la voix (en anglais)</label>
+        <div data-fenix-only><label class="field check"><input type="checkbox" id="sVoice"> Donner les ordres à la voix (en anglais)</label>
         <label class="field"><span>Écoute</span><select id="sVoiceMode"><option value="key">Quand j'appuie sur la touche (5 s)</option><option value="continuous">En continu</option></select></label>
         <label class="field"><span>Touche pour parler</span><input type="text" id="sShortcut" placeholder="Ctrl+Alt+C"></label>
         <div class="voicebox">
@@ -262,7 +277,7 @@
           <div class="progress hidden" id="voiceProg"><i></i></div>
           <div class="row-btns"><button type="button" class="btn" id="voiceDl">Télécharger le modèle (40 Mo)</button><button type="button" class="btn ghost-dark" id="voiceChoose">Choisir un fichier</button></div>
         </div>
-        <div class="cardhead mt"><span class="label">TEST</span></div>
+        </div><div class="cardhead mt"><span class="label">TEST</span></div>
         <p class="hint">Si quelque chose ne marche pas, ouvre le journal et envoie-le-moi : tout y est noté (gestes, ordres, erreurs).</p>
         <button type="button" class="btn" id="logBtn">Ouvrir le journal</button>
       </div>

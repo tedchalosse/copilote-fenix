@@ -45,6 +45,7 @@ class Debrief {
     copilot.on('bubble', b=>this.bubble(b));
     copilot.on('checklist', c=>this.checklist(c));
   }
+  detach(copilot){if(this.copilot===copilot){this.copilot=null;this.checklistKey=null;this.checklistItems=[];}}
   observe(s,{recognized=false,demo=false}={}) {
     const now=this.now(), mode=demo?'demo':'real';
     if (!recognized || !isFresh(s,now)) {

@@ -1,0 +1,65 @@
+# Version de test : fabrique l'installateur SANS rien publier (personne ne la reçoit en mise à jour).
+# Se lance quand on pousse une branche « test-… ». L'installateur est dans les fichiers du lancement (onglet Actions).
+name: Vérifier Copilote Fenix Test.27
+on:
+  push:
+    branches: ['preview-a350-readonly-0.6.0-test.27']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/preview-a350-readonly-0.6.0-test.27'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vérifier le profil Fenix inchangé
+        shell: bash
+        run: echo "4e3ca0e2a612a3003ede528e1b7a40e4986d12d61409696615752362b4edf094  src/profiles/fenix-a320.json" | sha256sum -c -
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Vérifier l’interface dans Electron
+        timeout-minutes: 2
+        run: npx --no-install electron test/ui-integrated.cjs
+      - name: Générer et vérifier des annonces Kokoro réelles sur Windows
+        timeout-minutes: 8
+        run: node test/local-voice-real.cjs
+      - name: Ranger les échantillons vocaux
+        uses: actions/upload-artifact@v4
+        with:
+          name: Copilote-Kokoro-samples-test27
+          path: voice-samples/*.wav
+          retention-days: 30
+      - name: Tests
+        run: npm test
+      - name: Fabriquer l'installateur
+        run: npm run dist
+      - name: Vérifier installateur et manifeste Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          node <<'NODE'
+          const fs=require('node:fs'), crypto=require('node:crypto'), assert=require('node:assert/strict');
+          const file='Copilote-Fenix-Setup-0.6.0-test.27.exe';
+          const exe=fs.readFileSync('dist/'+file);
+          assert.equal(exe.subarray(0,2).toString(),'MZ');
+          const manifest=fs.readFileSync('dist/test.yml','utf8').replace(/\r/g,'').split('\n').map(l=>l.trim());
+          const hash=crypto.createHash('sha512').update(exe).digest('base64');
+          for(const line of ['version: 0.6.0-test.27','path: '+file,'- url: '+file,'sha512: '+hash,'size: '+exe.length])
+            assert.ok(manifest.includes(line),'Entrée manquante : '+line);
+          const map=JSON.parse(require('node:zlib').gunzipSync(fs.readFileSync('dist/'+file+'.blockmap')));
+          assert.equal(map.version,'2');
+          assert.equal(map.files[0].sizes.reduce((sum,n)=>sum+n,0),exe.length);
+          NODE
+      - name: Ranger l'installateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: Copilote-a350-readonly-0.6.0-test.27
+          path: |
+            dist/Copilote-Fenix-Setup-*.exe
+            dist/Copilote-Fenix-Setup-*.exe.blockmap
+            dist/test.yml
+          retention-days: 30

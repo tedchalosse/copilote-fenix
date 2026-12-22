@@ -222,3 +222,15 @@ main { background: linear-gradient(rgba(11, 35, 83, .28), rgba(11, 35, 83, .45))
 .speech-guide-links { margin-top:10px; }
 
 .speech-local-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.speech-local-title strong{font-size:14px}.voicebox p.hint{margin:2px 0;line-height:1.45} #speechTestState{align-self:center;line-height:1.4}
+
+/* Mode A350 consultatif : aucun contrôle ni indication propriétaire Fenix. */
+body.profile-readonly [data-fenix-only]{display:none!important}
+body.profile-readonly #page-vol>.cols{display:grid;grid-template-columns:minmax(0,1fr)}
+body.profile-readonly #page-vol .col.main{width:100%}
+body.profile-readonly #page-reglages>.cols{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.a350-telemetry{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:8px;margin:12px 0}
+.a350-metric{background:#F7F9FC;border:1px solid var(--line);border-radius:8px;padding:8px;display:grid;gap:4px}
+.a350-metric span{font-size:11px;color:var(--muted)}
+.a350-observations{list-style:none;padding:0;margin:10px 0;display:grid;gap:6px}
+.a350-observations li{padding:8px;background:#F7F9FC;border:1px solid var(--line);border-radius:7px;display:grid;gap:3px}
+.a350-observations small{color:var(--muted);font-size:12px}

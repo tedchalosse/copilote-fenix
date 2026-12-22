@@ -1,7 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
-const channels = ['status', 'bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'checklists', 'settings', 'atc', 'voice:progress', 'voice:ptt', 'speak', 'speech:status', 'update', 'approach-monitor','charts:state'];
+const channels = ['status', 'bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'checklists', 'settings', 'atc', 'voice:progress', 'voice:ptt', 'speak', 'speech:status', 'update', 'approach-monitor','charts:state','a350:state','speech:reset'];
 
 contextBridge.exposeInMainWorld('copilote', {
   on(channel, fn) {
@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('copilote', {
     ipcRenderer.on(channel, (_e, payload) => fn(payload));
   },
   cmd: (c) => ipcRenderer.invoke('cmd', c),
+  confirmA350:()=>ipcRenderer.invoke('a350:confirmV2'),
+  exportA350:()=>ipcRenderer.invoke('a350:diagnostic'),
   answer: (yes) => ipcRenderer.invoke('answer', yes),
   debrief:()=>ipcRenderer.invoke('debrief:get'),
   chartsChoose:()=>ipcRenderer.invoke('charts:choose'), chartsClear:()=>ipcRenderer.invoke('charts:clear'), chartsStatus:()=>ipcRenderer.invoke('charts:status'),

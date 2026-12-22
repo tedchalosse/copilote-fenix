@@ -10,6 +10,9 @@ let calls=[],guideCalls=[],settingsCalls=[];
 const {openGuidePage}=require('../src/core/azure-guide');
 ipcMain.handle('speech:guide',(_e,page)=>openGuidePage(page,async url=>guideCalls.push(url)));
 ipcMain.handle('settings:update',(_e,patch)=>{settingsCalls.push(patch);return true;});
+let a350ConfirmCalls=0,a350DiagnosticCalls=0;
+ipcMain.handle('a350:confirmV2',()=>{a350ConfirmCalls++;return {ok:true};});
+ipcMain.handle('a350:diagnostic',()=>{a350DiagnosticCalls++;return {ok:true};});
 let localInstalls=0,localCancels=0;let localStatus={ready:false,supported:true,installing:false,downloadBytes:127746133};
 ipcMain.handle('speech:status',()=>({ready:localStatus.ready,azureReady:true,azureSource:'ATC',local:localStatus}));
 ipcMain.handle('speech:localInstall',async()=>{localInstalls++;return {ok:true};});
@@ -100,6 +103,35 @@ app.whenReady().then(async()=>{
   await run("document.getElementById('speechTest').click()");await wait();
   assert.match(await run("document.getElementById('speechTestState').textContent"),/Échantillon prêt/);
   console.log('Voix Kokoro : install explicite, progression, annulation et choix local sans clé OK.');
+  // Actual renderer A350 mode: no Fenix command widgets, no fake V speeds.
+  await run("document.querySelector('[data-tab=vol]').click()");
+  win.webContents.send('status',{sim:true,fenix:false,aircraft:'Airbus A350-900 (Default Cabin)',recognized:false,profileMode:'a350-candidate'});await wait();
+  win.webContents.send('a350:state',{identity:{status:'candidate',recognized:true,confirmed:false,reason:'Confirme iniBuilds et la version V2'},phase:'UNKNOWN',phaseLabel:'Phase inconnue',telemetry:{ias:0,gs:0,alt:null,vs:0},checklist:[{label:'Confirmer V2',status:'manual',detail:'Vérification iniManager'}]});await wait();
+  assert.equal(await run("document.body.classList.contains('profile-readonly')"),true);
+  assert.equal(await run("document.querySelector('#page-vol aside').getBoundingClientRect().width"),0);
+  assert.equal(await run("document.querySelector('.mcducard').getBoundingClientRect().width"),0);
+  assert.equal(await run("document.getElementById('a350Panel').classList.contains('hidden')"),false);
+  assert.match(await run("document.getElementById('a350Telemetry').textContent"),/Altitude indiquéeNon disponible/);
+  assert.equal(await run("document.getElementById('a350Confirm').classList.contains('hidden')"),false);
+  // Even programmatic click of hidden Fenix control cannot forward IPC.
+  await run("document.querySelector('[data-cmd]').click()");await wait();
+  await run("document.getElementById('a350Confirm').click()");await wait();assert.equal(a350ConfirmCalls,1);
+  win.webContents.send('status',{sim:true,fenix:false,aircraft:'iniBuilds A350-900',recognized:true,profileMode:'a350-confirmed'});await wait();
+  win.webContents.send('a350:state',{identity:{status:'confirmed-v2',recognized:true,confirmed:true,reason:'Confirmé par le pilote'},phase:'CLIMB',phaseLabel:'Montée observée',telemetry:{ias:155,alt:1800,agl:900,vs:1800,gs:150},checklist:[{label:'Train central',status:'observed',detail:'Extension indiquée ; verrouillage non vérifié'}]});await wait();
+  assert.match(await run("document.getElementById('a350Phase').textContent"),/Montée observée/);
+  assert.match(await run("document.getElementById('a350Observations').textContent"),/verrouillage non vérifié/);
+  assert.equal(await run("document.getElementById('a350Confirm').classList.contains('hidden')"),true);
+  await run("document.getElementById('a350Diagnostic').click()");await wait();assert.equal(a350DiagnosticCalls,1);
+  await run("document.querySelector('[data-tab=checklists]').click()");
+  assert.match(await run("document.getElementById('a350ChecklistItems').textContent"),/Train central/);
+  assert.equal(await run("document.getElementById('clList').getBoundingClientRect().width"),0);
+  // Switching back restores the original Fenix UI, never the previous pending action.
+  win.webContents.send('status',{sim:true,fenix:true,aircraft:'Fenix A320',recognized:true,profileMode:'fenix'});await wait();
+  await run("document.querySelector('[data-tab=vol]').click()");
+  assert.equal(await run("document.body.classList.contains('profile-readonly')"),false);
+  assert.equal(await run("document.getElementById('a350Panel').classList.contains('hidden')"),true);
+  assert(await run("document.querySelector('.mcducard').getBoundingClientRect().width")>0);
+  console.log('A350 consultatif : widgets Fenix isolés, confirmation V2, diagnostic, retour Fenix OK.');
   assert.deepEqual(errors,[]);
   console.log('Interface Test.22 : checklist avec preuve, approche, LAT Charts, débrief et volume OK.');
   app.exit(0);

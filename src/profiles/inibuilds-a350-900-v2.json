@@ -1,0 +1,53 @@
+{
+  "id": "inibuilds-a350-900-v2",
+  "name": "iniBuilds A350-900 V2",
+  "mode": "read-only",
+  "simulationOnly": true,
+  "writesEnabled": false,
+  "capabilities": {
+    "standardSimVars": true,
+    "genericPhaseDetection": true,
+    "observationalCallouts": true,
+    "manualChecklistSuggestions": true,
+    "aircraftSpecificControls": false,
+    "simConnectWrites": false,
+    "simConnectEvents": false,
+    "lvars": false,
+    "fms": false,
+    "performanceData": false,
+    "vSpeeds": false
+  },
+  "identity": {
+    "simVar": "TITLE",
+    "vendorEvidence": "iniBuilds in TITLE or explicit user confirmation of product and V2",
+    "requireModel": ["A350-900", "A359"],
+    "excludeModel": ["A350-1000", "A35K", "A350-900ULR"],
+    "versionProof": "Explicit product title V2, or manual confirmation for the currently recognized iniBuilds A350-900. No version inference from liveries."
+  },
+  "telemetry": {
+    "ias": ["AIRSPEED INDICATED", "knots"],
+    "gs": ["GROUND VELOCITY", "knots"],
+    "alt": ["INDICATED ALTITUDE", "feet"],
+    "agl": ["PLANE ALT ABOVE GROUND", "feet"],
+    "vs": ["VERTICAL SPEED", "feet per minute"],
+    "onGround": ["SIM ON GROUND", "bool"],
+    "eng1": ["GENERAL ENG COMBUSTION:1", "bool"],
+    "eng2": ["GENERAL ENG COMBUSTION:2", "bool"],
+    "parkBrake": ["BRAKE PARKING POSITION", "bool"],
+    "gearPos": ["GEAR CENTER POSITION", "percent over 100"]
+  },
+  "limitations": [
+    "Simulation only. Generic read-only indications, not certified Airbus procedures.",
+    "The manufacturer has not verified these values for this add-on. Missing or conflicting values remain unknown.",
+    "No A350 proprietary control mappings, L: variables, FMS, FCU, MCDU, TOD, V1, VR or V2 speed inference.",
+    "The center landing gear extension is not proof that all landing gear is down and locked."
+  ],
+  "sources": [
+    "https://forum.inibuilds.com/topic/43293-inibuilds-a350-airliner-v2-for-microsoft-flight-simulator-2024-available-now-whats-next/",
+    "https://forum.inibuilds.com/topic/43335-simbrief-profiles-v2-a350-airliner/",
+    "https://docs.flightsimulator.com/msfs2024/retail/programming-apis/simvars/simulation-variables/",
+    "https://docs.flightsimulator.com/msfs2024/retail/programming-apis/simvars/aircraft-simvars/aircraft-miscellaneous-variables/",
+    "https://docs.flightsimulator.com/msfs2024/retail/programming-apis/simvars/aircraft-simvars/aircraft-engine-variables/",
+    "https://docs.flightsimulator.com/msfs2024/flighting/programming-apis/simvars/aircraft-simvars/aircraft-brake-and-landing-gear-variables/"
+  ]
+}

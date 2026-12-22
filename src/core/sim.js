@@ -40,10 +40,17 @@ const DEF_APPR=5,REQ_APPR=5;
 const {V:APPROACH_VARS}=require('./fcu-appr-proof');
 const {MONITOR_VARS}=require('./approach-monitor');
 const DEF_MONITOR=6,REQ_MONITOR=6;
+// Guarded mode: generic telemetry is independent of every Fenix-specific
+// variable, with identity from the SAME response as its data.
+const DEF_GENERIC=7;
+const EVENT_AIRCRAFT_LOADED=8101, EVENT_FLIGHT_LOADED=8102;
+const EVENT_SIM_STOP=8103, EVENT_SIM_START=8104, EVENT_SIM_STATE=8105, EVENT_PAUSE=8106;
+const MAX_FRAME_AGE=1500;
+const cleanTitle = v => typeof v==='string' ? v.replace(/\0.*$/,'').trim() : '';
 let nextTempDef = 100;
 
 class Sim extends EventEmitter {
-  constructor(log) {
+  constructor(log, options = {}) {
     super();
     this.log = log || (() => {});
     this.handle = null;
@@ -56,6 +63,21 @@ class Sim extends EventEmitter {
     this._stopped = false;
     this._writeDefs = new Map();
     this._simEvents = new Map();
+    // Legacy callers/tests can keep existing data definitions. Production
+    // must supply an explicit Fenix identity predicate.
+    this._isFenixTitle = typeof options.isFenixTitle === 'function' ? options.isFenixTitle : null;
+    this._isA350Title = typeof options.isA350Title === 'function' ? options.isA350Title : null;
+    this._inputDiagnostic = null;
+    this.genericState = null;
+    this.titleAt = null;
+    this.epoch = 0;
+    this._guardRequests = new Map();
+    this._guardSequence = 10000;
+    this._lastGenericRequest = 0;
+    this._lastDetailRequest = 0;
+    this._simRunning = null;
+    this._simPaused = false;
+    this._fenixDefined = false;
   }
 
   setLvars(names) {
@@ -71,6 +93,7 @@ class Sim extends EventEmitter {
     this._stopped = true;
     clearTimeout(this._retry);
     clearInterval(this._timer);
+    if(this._isFenixTitle) {this._simRunning=false;this._invalidateIdentity('stopped');}
     try { if (this.handle) this.handle.close(); } catch {}
   }
 
@@ -87,7 +110,8 @@ class Sim extends EventEmitter {
       this.handle = handle;
       this.log(`SimConnect connecté : ${recvOpen.applicationName}`);
       this._define();
-      handle.on('simObjectData', (d) => this._onData(d));
+      handle.on('simObjectData', (d) => {if(this.handle===handle)this._onData(d);});
+      if(this._isFenixTitle)this._subscribeIdentityEvents(handle);
       // exceptions : pendant le chargement (menu du simu, avion pas encore là), MSFS refuse les demandes ; on le note une fois
       this._exc = 0; this._excAt = 0;
       handle.on('exception', (e) => {
@@ -101,6 +125,7 @@ class Sim extends EventEmitter {
         this.log('SimConnect déconnecté' + (why ? ' : ' + why : '') + ' — nouvel essai toutes les 5 s');
         try { handle.close(); } catch {}
         clearInterval(this._timer);
+        if(this._isFenixTitle){this._simRunning=null;this._invalidateIdentity('disconnect');}
         this._setConnected(false);
         this._scheduleRetry();
       };
@@ -134,6 +159,7 @@ class Sim extends EventEmitter {
   }
 
   _define() {
+    if(this._isFenixTitle){this._defineGuarded();return;}
     const h = this.handle;
     for (const [, name, unit] of SIMVARS) {
       h.addToDataDefinition(DEF_STATE, name, unit, SimConnectDataType.FLOAT64);
@@ -176,6 +202,11 @@ class Sim extends EventEmitter {
     if (!this.handle) return;
     // surveillance : plus aucune donnée depuis 20 s alors que l'avion répondait → on relance la connexion
     if (this._gotData && Date.now() - this._lastData > 20000 && this._down) { this._gotData = false; this._down('plus de données depuis 20 s'); return; }
+    if(this._isFenixTitle){
+      if(this.title&&!this._fresh(this.titleAt))this._invalidateIdentity('identity-stale');
+      this._guardedRequest('generic',DEF_GENERIC);
+      return;
+    }
     try {
       this.handle.requestDataOnSimObject(REQ_STATE, DEF_STATE, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE);
       if (this._titleCounter % 4 === 0) this.handle.requestDataOnSimObject(REQ_XPDR, DEF_XPDR, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.ONCE);
@@ -194,6 +225,7 @@ class Sim extends EventEmitter {
   }
 
   _onData(d) {
+    if(this._isFenixTitle){this._onGuardedData(d);return;}
     if (d.requestID === REQ_TITLE) {
       this.title = d.data.readString256();
       return;
@@ -234,8 +266,294 @@ class Sim extends EventEmitter {
     this.emit('state', s);
   }
 
+  _fresh(t, now=Date.now(), max=MAX_FRAME_AGE){
+    return Number.isFinite(t)&&now>=t&&now-t<=max;
+  }
+
+  _fenixTitle(title){
+    if(!this._isFenixTitle||!title)return false;
+    try{return this._isFenixTitle(title)===true;}catch{return false;}
+  }
+
+  _invalidateIdentity(reason,title='',titleAt=null){
+    if(!this._isFenixTitle)return;
+    if(this._inputDiagnostic)this._inputDiagnostic.cancel();
+    this.epoch++;
+    this.title=cleanTitle(title);
+    this.titleAt=titleAt;
+    this.state={};
+    this.genericState=null;
+    this.brakes=null;this.appr=null;this.monitor=null;this.xpdr=undefined;this._xpdrAt=null;
+    this._guardRequests.clear();
+    this._lastGenericRequest=0;this._lastDetailRequest=0;this._lastExtraRequest={};
+    this.emit('identity',{title:this.title,titleAt:this.titleAt,epoch:this.epoch,reason});
+  }
+
+  _subscribeIdentityEvents(handle){
+    if(typeof handle.subscribeToSystemEvent!=='function')return;
+    const subscribe=(id,name)=>{
+      try{handle.subscribeToSystemEvent(id,name);}catch{}
+    };
+    // These are SimConnect system events, NOT aircraft-control events.
+    subscribe(EVENT_AIRCRAFT_LOADED,'AircraftLoaded');
+    subscribe(EVENT_FLIGHT_LOADED,'FlightLoaded');
+    subscribe(EVENT_SIM_STOP,'SimStop');
+    subscribe(EVENT_SIM_START,'SimStart');
+    subscribe(EVENT_SIM_STATE,'Sim');
+    subscribe(EVENT_PAUSE,'Pause_EX1');
+    const onEvent=e=>{
+      if(this.handle!==handle)return;
+      const id=e?.clientEventId;
+      if(id===EVENT_PAUSE){
+        const paused=Number(e.data)!==0;
+        if(paused!==this._simPaused){this._simPaused=paused;this._gotData=false;this._invalidateIdentity(paused?'paused':'unpaused');}
+      }else if(id===EVENT_AIRCRAFT_LOADED||id===EVENT_FLIGHT_LOADED){
+        // Never expose the returned local path. Discard all outstanding requests.
+        this._gotData=false;this._invalidateIdentity(id===EVENT_AIRCRAFT_LOADED?'aircraft-loaded':'flight-loaded');
+      }else if(id===EVENT_SIM_STOP||id===EVENT_SIM_START){
+        this._simRunning=id===EVENT_SIM_START;this._gotData=false;
+        this._invalidateIdentity(id===EVENT_SIM_STOP?'sim-stop':'sim-start');
+      }else if(id===EVENT_SIM_STATE&&this._simRunning!==(e.data===1)){
+        this._simRunning=e.data===1;this._gotData=false;
+        this._invalidateIdentity(this._simRunning?'sim-start':'sim-stop');
+      }
+    };
+    handle.on('event',onEvent);
+    handle.on('eventFilename',onEvent);
+  }
+
+  _defineGuarded(){
+    const h=this.handle;
+    this._simRunning=null;this._simPaused=false;this._gotData=false;
+    this._fenixDefined=false;this._fenixDefineAttempted=false;
+    this._fenixExtras={};
+    this._simEvents=new Map();this._writeDefs=new Map();
+    this._invalidateIdentity('connect');
+    for(const [,name,unit] of SIMVARS)h.addToDataDefinition(DEF_GENERIC,name,unit,SimConnectDataType.FLOAT64);
+    h.addToDataDefinition(DEF_GENERIC,'TITLE',null,SimConnectDataType.STRING256);
+    // Fenix data definitions are bound lazily only after a genuine generic
+    // frame identifies the Fenix. A350 and unknown modes never define LVARs.
+  }
+
+  _defineFenixGuarded(){
+    if(this._fenixDefined)return true;
+    if(this._fenixDefineAttempted)return false;
+    this._fenixDefineAttempted=true;
+    const h=this.handle, appendTitle=def=>h.addToDataDefinition(def,'TITLE',null,SimConnectDataType.STRING256);
+    try{
+      for(const [,name,unit] of SIMVARS)h.addToDataDefinition(DEF_STATE,name,unit,SimConnectDataType.FLOAT64);
+      for(const lv of this.lvars)h.addToDataDefinition(DEF_STATE,`L:${lv}`,'number',SimConnectDataType.FLOAT64);
+      appendTitle(DEF_STATE);
+      this._fenixDefined=true;
+    }catch{this.log('SimConnect : télémétrie Fenix indisponible');return false;}
+    const opt=(key,def,setup)=>{
+      try{setup();appendTitle(def);this._fenixExtras[key]=def;}
+      catch{this.log('SimConnect : données Fenix facultatives indisponibles');}
+    };
+    opt('xpdr',DEF_XPDR,()=>h.addToDataDefinition(DEF_XPDR,'TRANSPONDER CODE:1','Bco16',SimConnectDataType.FLOAT64));
+    opt('brakes',DEF_BRAKES,()=>{
+      h.addToDataDefinition(DEF_BRAKES,'BRAKE LEFT POSITION','percent',SimConnectDataType.FLOAT64);
+      h.addToDataDefinition(DEF_BRAKES,'BRAKE RIGHT POSITION','percent',SimConnectDataType.FLOAT64);
+    });
+    opt('appr',DEF_APPR,()=>{
+      for(const [,name,unit] of APPROACH_VARS)h.addToDataDefinition(DEF_APPR,name,unit,SimConnectDataType.FLOAT64);
+      h.addToDataDefinition(DEF_APPR,'NAV LOC AIRPORT IDENT:1',null,SimConnectDataType.STRING8);
+    });
+    opt('monitor',DEF_MONITOR,()=>{
+      for(const [,name,unit] of MONITOR_VARS)h.addToDataDefinition(DEF_MONITOR,name,unit,SimConnectDataType.FLOAT64);
+    });
+    return true;
+  }
+
+  _guardedRequest(kind,def){
+    if(!this.handle)return;
+    const now=Date.now();
+    for(const [id,p] of this._guardRequests)if(!this._fresh(p.at,now))this._guardRequests.delete(id);
+    // Unique per request, so delayed responses cannot re-arm a session even
+    // when the user has left and loaded the same Fenix TITLE again.
+    const id=++this._guardSequence;
+    this._guardRequests.set(id,{kind,def,at:now,epoch:this.epoch,title:this.title});
+    try{
+      this.handle.requestDataOnSimObject(id,def,SimConnectConstants.OBJECT_ID_USER,SimConnectPeriod.ONCE);
+    }catch{this._guardRequests.delete(id);}
+  }
+
+  _readGenericNumbers(buf){
+    const s={};
+    for(const [key] of SIMVARS){const n=buf.readFloat64();s[key]=Number.isFinite(n)?n:null;}
+    // SDK: zero means false, nonzero (especially -1 or +1) means true.
+    const bool=n=>Number.isFinite(n)?n!==0:null;
+    const b1=bool(s.eng1),b2=bool(s.eng2);
+    s.onGround=bool(s.onGround);s.parkBrake=bool(s.parkBrake);
+    s.eng1=b1===null?null:Number(b1);s.eng2=b2===null?null:Number(b2);
+    s.enginesRunning=b1===null||b2===null?null:Number(b1)+Number(b2);
+    return s;
+  }
+
+  _acceptIdentity(title,req,now){
+    if(this._simRunning===false||this._simPaused||!title)return false;
+    if(title!==this.title){
+      this._invalidateIdentity('title',title,now);
+    }else if(!this._fresh(this.titleAt,now)){
+      this._invalidateIdentity('identity-stale',title,now);
+    }
+    this.titleAt=now;
+    this._lastGenericRequest=req;
+    return true;
+  }
+
+  _onGuardedData(d){
+    const id=d?.requestID, p=this._guardRequests.get(id), now=Date.now();
+    if(!p)return;
+    this._guardRequests.delete(id);
+    if(p.epoch!==this.epoch||!this._fresh(p.at,now)||this._simRunning===false||this._simPaused)return;
+    if(d.defineID!==undefined&&d.defineID!==p.def)return;
+    if(p.kind!=='generic'&&p.kind!=='detail'&&id<=(this._lastExtraRequest[p.kind]||0))return;
+    const data=d.data;
+    try{
+      if(p.kind==='generic'){
+        if(id<=this._lastGenericRequest)return;
+        const s=this._readGenericNumbers(data);
+        const title=cleanTitle(data.readString256());
+        if(!title){if(this.title)this._invalidateIdentity('title-missing');return;}
+        if(!this._acceptIdentity(title,id,now))return;
+        this._lastData=now;this._gotData=true;
+        const frame={...s,title,titleAt:now,t:now,epoch:this.epoch,detailed:false,paused:false};
+        this.genericState=frame;
+        this.emit('genericState',frame);
+        // Request detailed Fenix data ONLY following a freshly identified
+        // generic frame. Do not query Fenix LVARs in A350/unknown flight.
+        if(this.genericState===frame&&frame.epoch===this.epoch&&
+           this._fenixTitle(title)&&this._defineFenixGuarded()){
+          this._guardedRequest('detail',DEF_STATE);
+          for(const [kind,def] of Object.entries(this._fenixExtras))this._guardedRequest(kind,def);
+        }
+        return;
+      }
+      if(p.title!==this.title||!this._fresh(this.titleAt,now)||!this._fenixTitle(this.title))return;
+      let s, title;
+      if(p.kind==='detail'){
+        if(id<=this._lastDetailRequest)return;
+        s=this._readGenericNumbers(data);s.lv={};
+        for(const lv of this.lvars){const v=data.readFloat64();s.lv[lv]=Number.isFinite(v)?v:null;}
+        title=cleanTitle(data.readString256());
+      }else{
+        if(p.kind==='xpdr')s=data.readFloat64();
+        else if(p.kind==='brakes'){
+          const valid=n=>Number.isFinite(n)&&n>=0&&n<=100?n:null;
+          s={left:valid(data.readFloat64()),right:valid(data.readFloat64()),t:now};
+        }else if(p.kind==='appr'){
+          s={};for(const [key] of APPROACH_VARS)s[key]=data.readFloat64();
+          s.airport=data.readString8().trim().toUpperCase();s.t=now;
+        }else if(p.kind==='monitor'){
+          s={};for(const [key] of MONITOR_VARS)s[key]=data.readFloat64();s.t=now;
+        }else return;
+        title=cleanTitle(data.readString256());
+      }
+      if(title!==this.title){this._invalidateIdentity('detail-title-mismatch');return;}
+      if(p.kind==='detail'){
+        this._lastDetailRequest=id;
+        const frame={...s,title,titleAt:this.titleAt,t:now,epoch:this.epoch,detailed:true,paused:false};
+        if(this._fresh(this._xpdrAt,now))frame.xpdr=this.xpdr;
+        if(this.brakes&&this._fresh(this.brakes.t,now,1000))frame.brakes={...this.brakes};
+        if(this.appr&&this._fresh(this.appr.t,now,1200))frame.appr={...this.appr};
+        if(this.monitor&&this._fresh(this.monitor.t,now,1200))frame.monitor={...this.monitor};
+        this.state=frame;
+        this.emit('state',frame);
+      }else if(p.kind==='xpdr'){
+        this._lastExtraRequest[p.kind]=id;
+        if(!this._xpdrAt||now>=this._xpdrAt){this.xpdr=Number.isFinite(s)?s:undefined;this._xpdrAt=now;}
+      }else{
+        this._lastExtraRequest[p.kind]=id;
+        if(!this[p.kind]||now>=this[p.kind].t)this[p.kind]=s;
+      }
+    }catch{
+      // Truncated or malformed evidence must not authorize writes.
+      if(p.kind==='generic'||p.kind==='detail')this._invalidateIdentity('malformed-frame');
+      else if(p.kind==='xpdr'){this.xpdr=undefined;this._xpdrAt=null;}
+      else if(['brakes','appr','monitor'].includes(p.kind))this[p.kind]=null;
+    }
+  }
+
+  canWriteFenix(epoch=this.epoch){
+    if(!this._isFenixTitle)return !!this.handle;
+    const now=Date.now(),s=this.state,g=this.genericState;
+    const valid=x=>!!x&&['ias','alt','agl','vs','gs'].every(k=>Number.isFinite(x[k]))&&typeof x.onGround==='boolean';
+    if(!valid(s)||!valid(g))return false;
+    return !!this.handle&&this.connected&&!this._stopped&&this._simRunning!==false&&!this._simPaused&&
+      epoch===this.epoch&&this._fenixTitle(this.title)&&this._fresh(this.titleAt,now)&&
+      !!g&&g.epoch===epoch&&g.title===this.title&&this._fresh(g.t,now)&&
+      !!s&&s.detailed===true&&s.epoch===epoch&&s.title===this.title&&this._fresh(s.t,now);
+  }
+
+  inputDiagnostics(){
+    const h=this.handle, supported=typeof h?.enumerateInputEvents==='function'&&typeof h?.getInputEvent==='function';
+    // Capability-only diagnostic. No unverified event names, no broad
+    // enumeration, no subscriptions, no reads/writes of cockpit events.
+    return {supported,enumerationPerformed:false,readOnly:true,reason:supported?'API disponible ; aucun événement avion validé.':'API indisponible ou simulateur non connecté.'};
+  }
+
+  _canEnumerateA350(epoch,title=this.title){
+    if(!this._isA350Title||!this._isFenixTitle||!this.handle||!this.connected||
+       this._stopped||this._simRunning===false||this._simPaused||
+       epoch!==this.epoch||title!==this.title||!this._fresh(this.titleAt)||
+       !this.genericState||this.genericState.epoch!==epoch||this.genericState.title!==title||
+       !this._fresh(this.genericState.t)||this._fenixTitle(title))return false;
+    try{return this._isA350Title(title)===true;}catch{return false;}
+  }
+
+  // Explicit export only: list descriptors, never get/set/subscribe to
+  // InputEvent values, enumerate parameters or expose hashes/type metadata.
+  // SDK pages are zero-based and complete only when ALL outOf are received.
+  async enumerateInputsReadOnly(epoch){
+    const no=status=>({status,names:[]});
+    const h=this.handle,title=this.title;
+    if(!h||typeof h.enumerateInputEvents!=='function'||!this._isA350Title)return no('not-supported');
+    if(!this._canEnumerateA350(epoch,title))return no('identity-changed');
+    if(this._inputDiagnostic)return no('busy');
+    const req=++this._guardSequence;
+    return new Promise(resolve=>{
+      const pages=new Set(),names=new Set();
+      let totalPages=null,rawCount=0,truncated=false,finished=false,timer;
+      const finish=(status)=>{
+        if(finished)return;
+        finished=true;clearTimeout(timer);
+        h.removeListener('inputEventsList',onPage);
+        if(this._inputDiagnostic?.req===req)this._inputDiagnostic=null;
+        if(status==='enumerated'&&this.handle===h&&this._canEnumerateA350(epoch,title))
+          resolve({status,names:[...names].sort(),truncated});
+        else resolve(no(status==='enumerated'?'identity-changed':status));
+      };
+      const onPage=page=>{
+        if(page?.requestID!==req)return;
+        if(this.handle!==h||!this._canEnumerateA350(epoch,title)){finish('identity-changed');return;}
+        const n=page.entryNumber,total=page.outOf,count=page.arraySize,rows=page.inputEventDescriptors;
+        if(!Number.isInteger(total)||total<1||total>128||!Number.isInteger(n)||n<0||n>=total||
+           !Number.isInteger(count)||count<0||count>4096||!Array.isArray(rows)||rows.length!==count||
+           (totalPages!==null&&total!==totalPages)){finish('invalid-data');return;}
+        totalPages=total;
+        if(pages.has(n))return;
+        pages.add(n);rawCount+=count;
+        if(rawCount>20000){finish('invalid-data');return;}
+        for(const row of rows){
+          if(typeof row?.name!=='string')continue;
+          const name=row.name;
+          if(!/^[A-Za-z0-9_.:-]{1,128}$/.test(name))continue;
+          if(names.size<1000||names.has(name))names.add(name);
+          else truncated=true;
+        }
+        if(pages.size===totalPages)finish('enumerated');
+      };
+      this._inputDiagnostic={req,cancel:()=>finish('identity-changed')};
+      h.on('inputEventsList',onPage);
+      timer=setTimeout(()=>finish(this.handle===h&&this._canEnumerateA350(epoch,title)?'timeout':'identity-changed'),3000);
+      try{h.enumerateInputEvents(req);}catch{finish('not-supported');}
+    });
+  }
+
   /** Écrit une variable L: par SimConnect (définition de données dédiée). */
-  writeLvar(name, value) {
+  writeLvar(name, value, epoch) {
+    if(this._isFenixTitle&&!this.canWriteFenix(epoch))throw new Error('écriture Fenix interdite : identité non confirmée');
     if (!this.handle) throw new Error('simulateur non connecté');
     let def = this._writeDefs.get(name);
     if (!def) {
@@ -249,7 +567,8 @@ class Sim extends EventEmitter {
   }
 
   // Événement standard du simulateur (ex. XPNDR_SET pour le code transpondeur, en BCD).
-  sendEvent(name, value) {
+  sendEvent(name, value, epoch) {
+    if(this._isFenixTitle&&!this.canWriteFenix(epoch))throw new Error('événement Fenix interdit : identité non confirmée');
     if (!this.handle) throw new Error('simulateur non connecté');
     let id = this._simEvents.get(name);
     if (id === undefined) {
@@ -261,6 +580,7 @@ class Sim extends EventEmitter {
   }
 
   readLvar(name) {
+    if(this._isFenixTitle&&!this.canWriteFenix())return null;
     const v = this.state.lv ? this.state.lv[name] : undefined;
     return Number.isFinite(v) ? v : null;
   }

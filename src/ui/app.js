@@ -7,6 +7,7 @@ const PHASES = [
 ];
 let settings = null;
 let status = {};
+const readonlyMode=()=>!status.demo && !!status.sim && ['a350-candidate','a350-confirmed','unsupported','unknown'].includes(status.profileMode);
 let pendingTimer = null;
 
 const AVATAR = `<svg class="avatar" viewBox="0 0 40 40" aria-hidden="true">
@@ -84,6 +85,7 @@ $('noBtn').addEventListener('click', () => api.answer(false));
 
 // ---------- ordres ----------
 function sendCmd(cmd, label, spoken) {
+  if(readonlyMode())return;
   addBubble({ en: label || cmd, fr: spoken ? `entendu : « ${spoken} »` : null, t: Date.now() }, true);
   api.cmd(cmd);
 }
@@ -164,15 +166,25 @@ function chip(id, cls, text) {
   c.querySelector('span').textContent = text;
 }
 function showStatus(s) {
-  status = s;
+  const was=readonlyMode();status = s;const ro=readonlyMode();
+  document.body.classList.toggle('profile-readonly',ro);
+  $('a350Panel').classList.toggle('hidden',!ro);$('a350Checklist').classList.toggle('hidden',!ro);
+  $('cancelBtn').disabled=ro;$('demoBtn').disabled=ro;
+  $('profileBrand').textContent=ro?(s.profileMode?.startsWith('a350')?'A350-900 V2 · lecture seule':'Avion · profil non reconnu'):'Fenix A320 · version test';
+  if(ro){
+    $('chipFenix').className='chip';$('chipFenix').querySelector('span').textContent='Fenix inactif';
+    chip('chipAtc','','ATC consultatif non lié');chip('chipGsx','','GSX non vérifié');
+    showPending(null);showChecklist(null);
+  }
+  if(was!==ro)applyVoice();
   if (s.demo) {
     chip('chipSim', 'mid', 'Démo en cours');
     chip('chipFenix', 'mid', 'Fenix simulé');
     chip('chipAc', 'mid', 'A320 de démo');
   } else {
     chip('chipSim', s.sim ? 'on' : 'bad', s.sim ? 'MSFS 2024 connecté' : 'MSFS non connecté');
-    chip('chipFenix', s.fenix ? 'on' : 'bad', s.fenix ? 'Interface Fenix OK' : 'Interface Fenix absente');
-    chip('chipAc', !s.sim ? '' : s.recognized ? 'on' : 'mid', !s.sim ? 'Avion' : s.recognized ? 'Fenix A320 reconnu' : 'Avion non reconnu');
+    if(!ro)chip('chipFenix', s.fenix ? 'on' : 'bad', s.fenix ? 'Interface Fenix OK' : 'Interface Fenix absente');
+    chip('chipAc', !s.sim ? '' : s.recognized ? 'on' : 'mid', !s.sim ? 'Avion' : ro?(s.profileMode==='a350-confirmed'?'A350-900 V2 · lecture seule':s.profileMode==='a350-candidate'?'A350-900 · V2 à confirmer':'Avion non reconnu'):s.recognized?'Fenix A320 reconnu':'Avion non reconnu');
   }
   const d = $('demoBtn');
   d.textContent = s.demo ? 'Arrêter la démo' : 'Vol de démonstration';
@@ -194,6 +206,39 @@ $('cancelBtn').addEventListener('click', async () => {
 });
 $('demoBtn').addEventListener('click', () => (status.demo ? api.stopDemo() : api.startDemo()));
 
+function showA350(r) {
+  const confirmed=!!r?.identity?.confirmed,candidate=r?.identity?.status==='candidate',valid=candidate||confirmed;
+  $('a350Name').textContent=confirmed?'INIBUILDS A350-900 V2 · LECTURE SEULE':candidate?'A350-900 · CANDIDAT':'PROFIL AVION CONSULTATIF';
+  $('a350Tag').textContent=confirmed?'Lecture seule':candidate?'Version à confirmer':'Non reconnu';
+  $('a350Identity').textContent=r?.identity?.reason||'Identité indisponible : aucune action sur l’avion.';
+  $('a350Confirm').classList.toggle('hidden',!candidate);
+  $('a350Diagnostic').classList.toggle('hidden',!(candidate||confirmed));
+  $('a350Phase').textContent=r?.phaseLabel||'Phase inconnue';
+  const t=r?.telemetry||{};
+  $('a350Telemetry').replaceChildren();
+  for(const [key,label,unit] of [['ias','Vitesse indiquée','kt'],['gs','Vitesse sol','kt'],['alt','Altitude indiquée','ft'],['agl','Hauteur sol','ft'],['vs','Taux vertical','ft/min']]){
+    const cell=document.createElement('div');cell.className='a350-metric';
+    const name=document.createElement('span');name.textContent=label;
+    const value=document.createElement('strong');value.textContent=Number.isFinite(t[key])?Math.round(t[key])+' '+unit:'Non disponible';
+    cell.append(name,value);$('a350Telemetry').append(cell);
+  }
+  for(const id of ['a350Observations','a350ChecklistItems']){
+    const list=$(id);list.replaceChildren();
+    for(const c of r?.checklist||[]){
+      if(!valid&&!confirmed)continue;
+      const li=document.createElement('li'),label=document.createElement('strong'),detail=document.createElement('small');
+      label.textContent=c.label+' · '+({observed:'Indication MSFS',unknown:'Non vérifié',manual:'À contrôler'}[c.status]||'À contrôler');
+      detail.textContent=c.detail||'';li.append(label,detail);list.append(li);
+    }
+  }
+}
+$('a350Confirm').addEventListener('click',async()=>{
+  $('a350Confirm').disabled=true;try{const r=await api.confirmA350();$('a350ActionState').textContent=r?.ok?'Confirmation enregistrée pour cet avion actuel.':'Identité non confirmable.';}catch{$('a350ActionState').textContent='Confirmation impossible.';}finally{$('a350Confirm').disabled=false;}
+});
+$('a350Diagnostic').addEventListener('click',async()=>{
+  try{const r=await api.exportA350();$('a350ActionState').textContent=r?.ok?'Diagnostic enregistré sur ce PC.':r?.canceled?'':r?.error||'Export impossible.';}catch{$('a350ActionState').textContent='Export impossible.';}
+});
+api.on('a350:state',showA350);
 function showAtc(a) {
   const names = { atclat: 'ATC LAT relié', beyond: 'Beyond ATC', autonome: 'Autonome', autre: 'Autre ATC' };
   chip('chipAtc', a.mode === 'beyond' || a.mode === 'atclat' ? 'on' : '', a.mode === 'atclat' ? names.atclat : `Mode ${names[a.mode] || a.mode}`);
@@ -336,6 +381,7 @@ function playNext() {
   a.onended = done; a.onerror = done;
   a.play().catch(done);
 }
+api.on('speech:reset',()=>{speechQueue.length=0;cancelSpeechPlayback?.();});
 api.on('speak', (m) => {
   if (speechQueue.length > 4) speechQueue.splice(0, speechQueue.length - 2); // ne pas accumuler du retard
   if (!m || typeof m.audio !== 'string') return;
@@ -390,13 +436,14 @@ async function applyVoice() {
   if (!settings) return;
   const v = settings.voice;
   const mic = $('micBtn');
-  if (!v.enabled) {
+  if (!v.enabled || readonlyMode()) {
     window.CopiloteVoice.stop();
     mic.className = 'mic';
-    $('micText').textContent = 'Voix désactivée';
+    $('micText').textContent = readonlyMode()?'Ordres Fenix indisponibles':'Voix désactivée';
     return;
   }
   await refreshVoiceStatus();
+  if(readonlyMode())return;
   if (!voiceStatus.ready) {
     mic.className = 'mic';
     $('micText').textContent = 'Modèle vocal à installer';
@@ -413,6 +460,7 @@ async function applyVoice() {
         if (on && settings.sounds) window.CopiloteSounds.play('listen');
       },
     });
+    if(readonlyMode()){window.CopiloteVoice.stop();return;}
     window.CopiloteVoice.setContinuous(v.mode === 'continuous');
     if (v.mode === 'key') { mic.className = 'mic ready'; $('micText').textContent = `Appuie sur ${v.shortcut || 'le micro'}`; }
   } catch (e) {
@@ -423,10 +471,11 @@ async function applyVoice() {
   }
 }
 $('micBtn').addEventListener('click', () => {
+  if(readonlyMode())return;
   if (!settings || !settings.voice.enabled) { document.querySelector('[data-tab=reglages]').click(); return; }
   if (window.CopiloteVoice.ready) window.CopiloteVoice.listenFor(5000);
 });
-api.on('voice:ptt', () => { if (window.CopiloteVoice.ready) window.CopiloteVoice.listenFor(5000); });
+api.on('voice:ptt', () => { if (!readonlyMode()&&window.CopiloteVoice.ready) window.CopiloteVoice.listenFor(5000); });
 $('voiceDl').addEventListener('click', async () => {
   $('voiceProg').classList.remove('hidden');
   $('voiceDl').disabled = true;
