@@ -1,0 +1,71 @@
+name: Publier Copilote Fenix Test.24 validée
+on:
+  push:
+    branches: ['publish-descent-supervision-0.6.0-test.24']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/publish-descent-supervision-0.6.0-test.24'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: tedchalosse/copilote-fenix
+      TARGET: 5fc9ebf7a636f16429c2aa1e03edeac7ba7ed513
+      V: 0.6.0-test.24
+      RUN: '51017328678'
+      ARTIFACT: '17531065188'
+    steps:
+      - name: Vérifier et récupérer la build Windows déjà validée
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$TARGET" '.conclusion=="success" and .head_sha==$sha and .head_branch=="preview-descent-supervision-0.6.0-test.24"' run.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT" > artifact.json
+          jq -e --arg sha "$TARGET" '.name=="Copilote-descent-supervision-0.6.0-test.24" and .workflow_run.head_sha==$sha and .workflow_run.id==51017328678 and .expired==false and .digest=="sha256:fced8830be78c9b98856eb6ed481bfeec3bf419e48411f047daf0bd91c158916"' artifact.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT/zip" > verified.zip
+          echo "fced8830be78c9b98856eb6ed481bfeec3bf419e48411f047daf0bd91c158916  verified.zip" | sha256sum -c -
+          mkdir dist
+          unzip -q verified.zip -d dist
+          python - <<'PY'
+          import pathlib,hashlib,base64,gzip,json,re,os
+          d=pathlib.Path('dist')
+          v=os.environ['V']
+          file='Copilote-Fenix-Setup-'+v+'.exe'
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          exe=(d/file).read_bytes()
+          assert exe[:2]==b'MZ'
+          manifest=(d/'test.yml').read_text()
+          digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
+          assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s+size:\s*'+str(len(exe))+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s*- url:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert len(re.findall(re.escape(digest),manifest))>=2
+          bm=json.loads(gzip.decompress((d/(file+'.blockmap')).read_bytes()))
+          assert bm['version']=='2' and sum(bm['files'][0]['sizes'])==len(exe)
+          print('Version, binaire, manifeste et blockmap vérifiés.')
+          PY
+          sha256sum dist/*
+      - name: Publier uniquement la version Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## Copilote Fenix Test.24
+          - Après ALT PUSH, confirmation de la descente effective par les observations FCU et verticales ; alerte si non confirmée après 20 secondes. Vérification du FMA DES laissée au pilote.
+          - Surveillance du TOD, rappels vitesse/volets/train anticipés et revalidation des gestes à la réponse.
+          - Recommandation vocale de remise des gaz sur écarts critiques persistants aux portes de 1000/500 pieds ; aucune prise de commandes automatique.
+          119 tests Windows, interface Electron et installateur vérifiés ; essai MSFS restant à réaliser. Pour simulation uniquement.
+          Canal Test exclusivement. Stable inchangée.
+          NOTES
+          if gh release view "v$V" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release déjà présente, aucune modification automatique." >&2
+            exit 1
+          fi
+          gh release create "v$V" --repo "$REPO" --draft --prerelease --latest=false --target "$TARGET" --title "Copilote Fenix $V (test)" --notes-file notes.md "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/test.yml
+          gh release edit "v$V" --repo "$REPO" --draft=false --prerelease --latest=false
