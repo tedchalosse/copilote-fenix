@@ -329,7 +329,7 @@ function createWindow() {
     minWidth: 980,
     minHeight: 680,
     backgroundColor: '#F3F5F9',
-    title: 'Copilote Fenix',
+    title: 'Copilote MSFS 2024',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

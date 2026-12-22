@@ -234,3 +234,9 @@ body.profile-readonly #page-reglages>.cols{grid-template-columns:repeat(auto-fit
 .a350-observations{list-style:none;padding:0;margin:10px 0;display:grid;gap:6px}
 .a350-observations li{padding:8px;background:#F7F9FC;border:1px solid var(--line);border-radius:7px;display:grid;gap:3px}
 .a350-observations small{color:var(--muted);font-size:12px}
+
+/* Accueil sans avion : les panneaux opérationnels Fenix restent masqués. Les réglages Fenix sont encore configurables hors connexion. */
+body.profile-neutral #page-vol [data-fenix-only],body.profile-neutral #page-checklists [data-fenix-only]{display:none!important}
+body.profile-neutral #page-vol>.cols{display:grid;grid-template-columns:minmax(0,1fr)}
+body.profile-neutral #page-vol .col.main{width:100%}
+.aircraft-welcome{margin-bottom:16px}.aircraft-welcome h2{color:var(--navy);margin:8px 0}.welcome-aircraft{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:12px 0}.welcome-profile{padding:14px;border:1px solid var(--line);border-radius:8px;background:#F7F9FC}.welcome-profile h3{margin:10px 0 6px;font-size:16px;color:var(--navy)}.welcome-profile p{margin:0;font-size:13px;line-height:1.55}

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.6.0-test.29",
+    "date": "2026-12-22",
+    "added": [],
+    "fixed": [
+      "Accueil commun MSFS 2024 et profils compatibles clairement distingués : Fenix A320, iniBuilds A350-900 V2 expérimental.",
+      "Les panneaux et indicateurs spécifiques Fenix sont masqués sans avion reconnu et en A350 ; la démonstration Fenix reste identifiée."
+    ],
+    "removed": []
+  },
+  {
     "version": "0.6.0-test.28",
     "date": "2026-12-22",
     "added": [

@@ -38,6 +38,42 @@ app.whenReady().then(async()=>{
   await win.loadFile(path.resolve(__dirname,'../src/ui/index.html'));
   const run=s=>win.webContents.executeJavaScript(s,true);
   const wait=()=>new Promise(r=>setTimeout(r,200));
+  // Actual startup UI: generic welcome before any simulator status.
+  await wait();
+  assert.equal(await run("document.title"),"Copilote MSFS 2024");
+  assert.match(await run("document.getElementById('profileBrand').textContent"),/MSFS 2024/);
+  assert.match(await run("document.getElementById('aircraftWelcome').innerText"),/Fenix A320/);
+  assert.match(await run("document.getElementById('aircraftWelcome').innerText"),/iniBuilds A350-900 V2/);
+  assert.match(await run("document.getElementById('aircraftWelcome').innerText"),/Pas de gestes automatiques en vol/);
+  assert.equal(await run("document.getElementById('chipFenix').getBoundingClientRect().width"),0);
+  assert.equal(await run("document.querySelector('.mcducard').getBoundingClientRect().width"),0);
+  assert.equal(await run("document.querySelector('#page-vol aside').getBoundingClientRect().width"),0);
+  assert.doesNotMatch(await run("document.getElementById('feed').innerText"),/Lance MSFS 2024 avec le Fenix/);
+  await run("document.querySelector('[data-tab=checklists]').click()");
+  assert(await run("document.getElementById('neutralChecklist').getBoundingClientRect().width")>0);
+  assert.equal(await run("document.getElementById('clList').getBoundingClientRect().width"),0);
+  await run("document.querySelector('[data-tab=reglages]').click()");
+  assert(await run("document.getElementById('sWatchMcdu').getBoundingClientRect().width")>0,'Fenix settings remain configurable offline');
+  await run("document.querySelector('[data-tab=vol]').click()");
+  // Identify unknown and unsupported aircraft without advertising Fenix since no profile is selected.
+  for(const mode of ['unknown','unsupported']){
+    win.webContents.send('status',{sim:true,fenix:false,aircraft:mode==='unknown'?null:'Boeing 737',recognized:false,profileMode:mode});await wait();
+    assert.equal(await run("document.getElementById('chipFenix').getBoundingClientRect().width"),0);
+    assert.equal(await run("document.querySelector('.mcducard').getBoundingClientRect().width"),0);
+    assert(await run("document.getElementById('aircraftWelcome').getBoundingClientRect().width")>0);
+    assert.equal(await run("document.getElementById('a350Panel').getBoundingClientRect().width"),0);
+    assert.match(await run("document.getElementById('welcomeText').textContent"),/aucune commande/i);
+  }
+  win.webContents.send('status',{sim:false,fenix:false,recognized:false,profileMode:'demo',demo:true});await wait();
+  assert.match(await run("document.getElementById('profileBrand').textContent"),/Démonstration Fenix A320/);
+  assert.match(await run("document.getElementById('chipFenix').textContent"),/Fenix simulé/);
+  assert(await run("document.querySelector('.mcducard').getBoundingClientRect().width")>0);
+  win.webContents.send('status',{sim:true,fenix:false,aircraft:'Fenix A320',recognized:true,profileMode:'fenix',demo:false});await wait();
+  assert.match(await run("document.getElementById('chipFenix').textContent"),/Interface Fenix absente/);
+  assert(await run("document.getElementById('chipFenix').getBoundingClientRect().width")>0);
+  win.webContents.send('status',{sim:true,fenix:true,aircraft:'Fenix A320',recognized:true,profileMode:'fenix',demo:false});await wait();
+  assert.match(await run("document.getElementById('chipFenix').textContent"),/Interface Fenix OK/);
+  assert.equal(await run("document.getElementById('aircraftWelcome').getBoundingClientRect().width"),0);
   win.webContents.send('settings',DEFAULT_SETTINGS);
   win.webContents.send('checklist',check);
   win.webContents.send('approach-monitor',{active:true,state:'unstable',heightFt:990,heightSource:'RA',checks:[{label:'Vitesse',state:'issue',fr:'Vitesse excessive'}]});
@@ -116,6 +152,9 @@ app.whenReady().then(async()=>{
   win.webContents.send('status',{sim:true,fenix:false,aircraft:'Airbus A350-900 (Default Cabin)',recognized:false,profileMode:'a350-candidate'});await wait();
   win.webContents.send('a350:state',{identity:{status:'candidate',recognized:true,confirmed:false,reason:'Confirme iniBuilds et la version V2'},phase:'UNKNOWN',phaseLabel:'Phase inconnue',telemetry:{ias:0,gs:0,alt:null,vs:0},checklist:[{label:'Confirmer V2',status:'manual',detail:'Vérification iniManager'}]});await wait();
   assert.equal(await run("document.body.classList.contains('profile-readonly')"),true);
+  assert.equal(await run("document.getElementById('aircraftWelcome').getBoundingClientRect().width"),0);
+  assert.equal(await run("document.getElementById('chipFenix').getBoundingClientRect().width"),0);
+  assert.match(await run("document.getElementById('profileBrand').textContent"),/V2 à confirmer/);
   assert.equal(await run("document.querySelector('#page-vol aside').getBoundingClientRect().width"),0);
   assert.equal(await run("document.querySelector('.mcducard').getBoundingClientRect().width"),0);
   assert.equal(await run("document.getElementById('a350Panel').classList.contains('hidden')"),false);
@@ -129,6 +168,8 @@ app.whenReady().then(async()=>{
   win.webContents.send('status',{sim:true,fenix:false,aircraft:'iniBuilds A350-900',recognized:true,profileMode:'a350-confirmed'});await wait();
   win.webContents.send('a350:state',{identity:{status:'confirmed-v2',recognized:true,confirmed:true,reason:'Confirmé par le pilote'},phase:'CLIMB',phaseLabel:'Montée observée',telemetry:{ias:155,alt:1800,agl:900,vs:1800,gs:150},checklist:[{label:'Train central',status:'observed',detail:'Extension indiquée ; verrouillage non vérifié'}]});await wait();
   assert.match(await run("document.getElementById('a350Phase').textContent"),/Montée observée/);
+  assert.match(await run("document.getElementById('profileBrand').textContent"),/iniBuilds A350-900 V2 · expérimental/);
+  assert.equal(await run("document.getElementById('chipFenix').getBoundingClientRect().width"),0);
   assert.match(await run("document.getElementById('a350Observations').textContent"),/verrouillage non vérifié/);
   assert.equal(await run("document.getElementById('a350Confirm').classList.contains('hidden')"),true);
   await run("document.getElementById('a350Diagnostic').click()");await wait();assert.equal(a350DiagnosticCalls,1);
@@ -160,6 +201,11 @@ app.whenReady().then(async()=>{
   assert(await run("document.querySelector('.mcducard').getBoundingClientRect().width")>0);
   await run("document.getElementById('a350GroundEnable').click()");await wait();
   assert.equal(groundCalls.length,5,'No A350 action from Fenix');
+  win.webContents.send('status',{sim:false,fenix:false,recognized:false,profileMode:'unknown',demo:false});await wait();
+  assert.equal(await run("document.querySelector('.mcducard').getBoundingClientRect().width"),0);
+  assert.equal(await run("document.getElementById('chipFenix').getBoundingClientRect().width"),0);
+  assert(await run("document.getElementById('aircraftWelcome').getBoundingClientRect().width")>0);
+  console.log('Accueil neutre, avion inconnu, Fenix, A350 et démo : affichages et transitions vérifiés.');
   console.log('A350 : profil Fenix isolé, test NAV explicite et qualification visuelle, diagnostic avant/après, retour Fenix OK.');
   assert.deepEqual(errors,[]);
   console.log('Interface Test.22 : checklist avec preuve, approche, LAT Charts, débrief et volume OK.');

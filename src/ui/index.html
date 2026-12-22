@@ -3,29 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' http://127.0.0.1:* blob: data:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob: data:">
-<title>Copilote Fenix</title>
+<title>Copilote MSFS 2024</title>
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="debrief.css">
 <link rel="stylesheet" href="charts-link.css">
 </head>
-<body>
+<body class="profile-neutral">
 <header class="top">
   <div class="brand">
     <span class="flag" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="name">COPILOTE</span>
-    <span class="sub" id="profileBrand">Fenix A320 · version test</span>
+    <span class="sub" id="profileBrand">MSFS 2024 · version test</span>
   </div>
   <div class="chips">
     <span class="chip" id="chipSim"><b class="dot"></b><span>MSFS 2024</span></span>
-    <span class="chip" id="chipFenix"><b class="dot"></b><span>Interface Fenix</span></span>
+    <span class="chip hidden" id="chipFenix"><b class="dot"></b><span>Interface Fenix</span></span>
     <span class="chip" id="chipAc"><b class="dot"></b><span>Avion</span></span>
-    <span class="chip" id="chipAtc"><b class="dot"></b><span>ATC</span></span>
-    <span class="chip" id="chipGsx"><b class="dot"></b><span>GSX</span></span>
+    <span class="chip hidden" id="chipAtc"><b class="dot"></b><span>ATC</span></span>
+    <span class="chip hidden" id="chipGsx"><b class="dot"></b><span>GSX</span></span>
   </div>
   <button type="button" class="btn update" id="updateBtn" hidden>Mise à jour prête : redémarrer</button>
   <div class="top-btns">
-    <button type="button" class="btn ghost" id="cancelBtn" title="Le copilote oublie le vol en cours et repart de zéro">Annuler le vol</button>
-    <button type="button" class="btn ghost" id="demoBtn">Vol de démonstration</button>
+    <button type="button" class="btn ghost hidden" id="cancelBtn" title="Le copilote oublie le vol en cours et repart de zéro">Annuler le vol</button>
+    <button type="button" class="btn ghost" id="demoBtn">Démonstration Fenix A320</button>
   </div>
 </header>
 
@@ -50,6 +50,16 @@
 <main>
   <!-- EN VOL -->
   <section class="page active" id="page-vol">
+    <section class="card aircraft-welcome" id="aircraftWelcome" aria-label="Appareils pris en charge">
+      <div class="cardhead"><span class="label">COPILOTE · MSFS 2024</span><span class="tag">Version test</span></div>
+      <h2 id="welcomeTitle">Bienvenue à bord</h2>
+      <p class="hint" id="welcomeText">Lance Microsoft Flight Simulator 2024 et charge un avion compatible. Le Copilote détecte le profil automatiquement.</p>
+      <div class="welcome-aircraft">
+        <article class="welcome-profile"><span class="tag ok">Profil complet</span><h3>Fenix A320</h3><p>Gestes, annonces, checklists, MCDU et coordination ATC déjà intégrés.</p></article>
+        <article class="welcome-profile"><span class="tag">Expérimental</span><h3>iniBuilds A350-900 V2</h3><p>Indications et annonces consultatives, relevé manuel et test NAV au parking après activation et confirmation. Pas de gestes automatiques en vol.</p></article>
+      </div>
+      <p class="hint">Les profils sont indépendants. Le vol de démonstration utilise exclusivement un Fenix A320 simulé.</p>
+    </section>
     <div class="card phasebar" data-fenix-only>
       <div class="phasehead">
         <span class="label">PHASE DE VOL</span>
@@ -215,6 +225,7 @@
 
   <!-- CHECKLISTS -->
   <section class="page" id="page-checklists">
+    <div class="card" id="neutralChecklist"><div class="cardhead"><span class="label">CHECKLISTS DU PROFIL</span></div><p class="hint">Charge un avion compatible dans MSFS 2024, ou lance la démonstration Fenix A320. Les checklists disponibles dépendent du profil détecté.</p></div>
     <div class="card hidden" id="a350Checklist"><div class="cardhead"><span class="label">A350 · SUGGESTIONS CONSULTATIVES</span></div><p class="hint">Utilise les checklists de ton avion. Les indications ci-dessous ne cochent aucune ligne automatiquement.</p><ul id="a350ChecklistItems" class="a350-observations"></ul></div>
     <div class="cols" data-fenix-only>
       <div class="col side narrow">
@@ -239,7 +250,7 @@
   <section class="page" id="page-reglages">
     <div class="cols three">
       <div class="card">
-        <div data-fenix-only><div class="cardhead"><span class="label">SI JE NE RÉPONDS PAS</span></div>
+        <div data-fenix-only><div class="cardhead"><span class="label">FENIX A320 · SI JE NE RÉPONDS PAS</span></div>
         <label class="field"><span>Délai d'attente <b id="timeoutVal">10 s</b></span><input type="range" min="3" max="30" id="sTimeout"></label>
         <div class="checks" id="autoChecks"></div></div>
         <label class="field check"><input type="checkbox" id="sTestChannel"> Recevoir les versions test (mises à jour en avant-première)</label>

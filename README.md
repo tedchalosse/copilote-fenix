@@ -1,6 +1,6 @@
 # Copilote Fenix — version test
 
-Copilote virtuel pour le **Fenix A320** dans **Microsoft Flight Simulator 2024** (PC).
+Copilote virtuel pour **Microsoft Flight Simulator 2024** (PC) : profil Fenix A320 complet et iniBuilds A350-900 V2 expérimental. Le profil actif est détecté automatiquement.
 
 ## Ce qu'il fait
 
@@ -16,8 +16,8 @@ Copilote virtuel pour le **Fenix A320** dans **Microsoft Flight Simulator 2024**
 
 ## Pour tester
 
-1. Lance MSFS 2024 et le Fenix A320.
-2. Lance Copilote Fenix : les pastilles en haut passent au vert (MSFS, interface Fenix, avion reconnu).
+1. Lance MSFS 2024 avec le Fenix A320 ou l’iniBuilds A350-900 V2.
+2. Lance le Copilote : le profil détecté et les indicateurs propres à l’avion s’affichent. Si l’A350 est candidat, confirme la V2 ; le profil expérimental n’effectue aucune action automatique en vol.
 3. En cas de souci : Réglages › **Ouvrir le journal**, et envoie le fichier.
 
 ## Développement
@@ -61,3 +61,7 @@ La liste LVAR V2 constructeur n’est pas encore publiée ; les mappings V1 ou F
 - **Relevé manuel** : arrêter le test NAV, choisir un système et capturer avant/après une action effectuée manuellement au parking, si possible dans cette situation. Exporter le diagnostic JSON local ; les différences d’indications génériques et noms InputEvents ne constituent pas une preuve de mapping V2. Aucun accès aux données personnelles, aucune transmission Internet.
 
 Aucun train, volet, FCU, APPR, APU, MCDU ou action en vol automatique n’est activé pour l’A350. Le profil Fenix et ses automations restent distincts. Validation réelle sur MSFS A350 V2 requise.
+
+### Test.29 : accueil multi-profils
+
+Lance MSFS 2024 avec un avion compatible. Sans avion chargé, l’accueil affiche les profils pris en charge ; la lecture MCDU et les commandes Fenix sont réservées au profil Fenix actif ou à sa démo. L’A350 V2 conserve strictement ses fonctionnalités expérimentales Test.28. Aucun changement de geste, de profil, d’installateur ou de canal de mise à jour.
