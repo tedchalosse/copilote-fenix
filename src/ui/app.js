@@ -170,7 +170,7 @@ function showStatus(s) {
   document.body.classList.toggle('profile-readonly',ro);
   $('a350Panel').classList.toggle('hidden',!ro);$('a350Checklist').classList.toggle('hidden',!ro);
   $('cancelBtn').disabled=ro;$('demoBtn').disabled=ro;
-  $('profileBrand').textContent=ro?(s.profileMode?.startsWith('a350')?'A350-900 V2 · lecture seule':'Avion · profil non reconnu'):'Fenix A320 · version test';
+  $('profileBrand').textContent=ro?(s.profileMode?.startsWith('a350')?'A350-900 V2 · expérimental':'Avion · profil non reconnu'):'Fenix A320 · version test';
   if(ro){
     $('chipFenix').className='chip';$('chipFenix').querySelector('span').textContent='Fenix inactif';
     chip('chipAtc','','ATC consultatif non lié');chip('chipGsx','','GSX non vérifié');
@@ -184,7 +184,7 @@ function showStatus(s) {
   } else {
     chip('chipSim', s.sim ? 'on' : 'bad', s.sim ? 'MSFS 2024 connecté' : 'MSFS non connecté');
     if(!ro)chip('chipFenix', s.fenix ? 'on' : 'bad', s.fenix ? 'Interface Fenix OK' : 'Interface Fenix absente');
-    chip('chipAc', !s.sim ? '' : s.recognized ? 'on' : 'mid', !s.sim ? 'Avion' : ro?(s.profileMode==='a350-confirmed'?'A350-900 V2 · lecture seule':s.profileMode==='a350-candidate'?'A350-900 · V2 à confirmer':'Avion non reconnu'):s.recognized?'Fenix A320 reconnu':'Avion non reconnu');
+    chip('chipAc', !s.sim ? '' : s.recognized ? 'on' : 'mid', !s.sim ? 'Avion' : ro?(s.profileMode==='a350-confirmed'?'A350-900 V2 · expérimental':s.profileMode==='a350-candidate'?'A350-900 · V2 à confirmer':'Avion non reconnu'):s.recognized?'Fenix A320 reconnu':'Avion non reconnu');
   }
   const d = $('demoBtn');
   d.textContent = s.demo ? 'Arrêter la démo' : 'Vol de démonstration';
@@ -208,10 +208,11 @@ $('demoBtn').addEventListener('click', () => (status.demo ? api.stopDemo() : api
 
 function showA350(r) {
   const confirmed=!!r?.identity?.confirmed,candidate=r?.identity?.status==='candidate',valid=candidate||confirmed;
-  $('a350Name').textContent=confirmed?'INIBUILDS A350-900 V2 · LECTURE SEULE':candidate?'A350-900 · CANDIDAT':'PROFIL AVION CONSULTATIF';
-  $('a350Tag').textContent=confirmed?'Lecture seule':candidate?'Version à confirmer':'Non reconnu';
+  $('a350Name').textContent=confirmed?'INIBUILDS A350-900 V2 · EXPÉRIMENTAL':candidate?'A350-900 · CANDIDAT':'PROFIL AVION CONSULTATIF';
+  $('a350Tag').textContent=confirmed?'NAV au parking':candidate?'Version à confirmer':'Non reconnu';
   $('a350Identity').textContent=r?.identity?.reason||'Identité indisponible : aucune action sur l’avion.';
   $('a350Confirm').classList.toggle('hidden',!candidate);
+  $('a350GroundPanel').classList.toggle('hidden',!confirmed);
   $('a350Diagnostic').classList.toggle('hidden',!(candidate||confirmed));
   $('a350Phase').textContent=r?.phaseLabel||'Phase inconnue';
   const t=r?.telemetry||{};
@@ -239,6 +240,43 @@ $('a350Diagnostic').addEventListener('click',async()=>{
   try{const r=await api.exportA350();$('a350ActionState').textContent=r?.ok?'Diagnostic enregistré sur ce PC.':r?.canceled?'':r?.error||'Export impossible.';}catch{$('a350ActionState').textContent='Export impossible.';}
 });
 api.on('a350:state',showA350);
+function showA350Ground(r){
+  const valid=!!r?.enabled,ready=!!r?.ready&&!r?.pending&&!r?.visual&&!r?.automatic;
+  $('a350GroundEnable').disabled=valid;$('a350GroundStop').disabled=!valid;
+  $('a350NavOn').disabled=!(ready&&r?.values?.nav===false);
+  $('a350NavOff').disabled=!(ready&&r?.values?.nav===true);
+  $('a350GroundPrepare').disabled=!(ready&&r?.validated?.nav?.on===true);
+  $('a350VisualPanel').classList.toggle('hidden',!r?.visual);
+  $('a350GroundState').textContent=r?.note||'Désactivé : indications seulement.';
+  const nav=r?.values?.nav;
+  $('a350NavState').textContent='Feux NAV (indication MSFS) : '+(nav===true?'ON':nav===false?'OFF':'inconnus')+(r?.validated?.nav?.on?' · allumage qualifié par le pilote':' · non qualifiés');
+}
+const groundUi=(id,fn)=>$(id).addEventListener('click',async()=>{
+  if(status.profileMode!=='a350-confirmed'||!readonlyMode()||$(id).disabled)return;
+  try{const r=await fn();if(!r?.ok)$('a350GroundState').textContent=r?.error||'Action non disponible : conditions ou confirmation requises.';}
+  catch{$('a350GroundState').textContent='Commande indisponible.';}
+});
+groundUi('a350GroundEnable',()=>api.enableA350Ground());
+groundUi('a350GroundStop',()=>api.stopA350Ground());
+groundUi('a350NavOn',()=>api.testA350Ground(true));
+groundUi('a350NavOff',()=>api.testA350Ground(false));
+groundUi('a350VisualYes',()=>api.confirmA350Ground(true));
+groundUi('a350VisualNo',()=>api.confirmA350Ground(false));
+groundUi('a350GroundPrepare',()=>api.prepareA350Ground());
+api.on('a350:actions',showA350Ground);
+function showA350Manual(r){
+  $('a350ManualBefore').disabled=!!r?.pending;$('a350ManualKind').disabled=!!r?.pending;
+  $('a350ManualAfter').disabled=!r?.pending?.ready;$('a350ManualCancel').disabled=!r?.pending;
+  $('a350ManualState').textContent=(r?.note||'Relevé non disponible.')+' · '+(r?.records?.length||0)+' relevé(s)';
+}
+for(const [id,fn] of [['a350ManualBefore',()=>api.a350ManualBefore($('a350ManualKind').value)],['a350ManualAfter',()=>api.a350ManualAfter()],['a350ManualCancel',()=>api.a350ManualCancel()]]){
+  $(id).addEventListener('click',async()=>{if(status.profileMode!=='a350-confirmed'||$(id).disabled)return;
+    try{const r=await fn();if(!r?.ok)$('a350ManualState').textContent='Capture indisponible : vérifie que le test NAV est arrêté et l’avion au parking.';}catch{$('a350ManualState').textContent='Capture indisponible.';}
+  });
+}
+api.on('a350:manual',showA350Manual);
+
+
 function showAtc(a) {
   const names = { atclat: 'ATC LAT relié', beyond: 'Beyond ATC', autonome: 'Autonome', autre: 'Autre ATC' };
   chip('chipAtc', a.mode === 'beyond' || a.mode === 'atclat' ? 'on' : '', a.mode === 'atclat' ? names.atclat : `Mode ${names[a.mode] || a.mode}`);

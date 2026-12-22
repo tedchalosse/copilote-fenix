@@ -43,6 +43,31 @@ const DEF_MONITOR=6,REQ_MONITOR=6;
 // Guarded mode: generic telemetry is independent of every Fenix-specific
 // variable, with identity from the SAME response as its data.
 const DEF_GENERIC=7;
+const DEF_A350_LIGHTS=8;
+const A350_LIGHT_VARS=[
+  ['navRaw','LIGHT NAV:0','bool'], ['mask','LIGHT ON STATES','mask'],
+  ['navExists','ELECTRICAL CIRCUIT EXISTS:20','bool'],
+  ['gs','GROUND VELOCITY','knots'], ['ias','AIRSPEED INDICATED','knots'],
+  ['onGround','SIM ON GROUND','bool'], ['agl','PLANE ALT ABOVE GROUND','feet'],
+  ['eng1','GENERAL ENG COMBUSTION:1','bool'], ['eng2','GENERAL ENG COMBUSTION:2','bool'],
+  ['parkBrake','BRAKE PARKING POSITION','bool'],
+];
+// SDK generic candidate only; no iniBuilds switch or animation proof.
+// Explicit ON/OFF, never toggle. Modern electrical system type index 0
+// targets all circuits of the given light type (legacy: first circuit).
+// Explicit one-shot generic indications only. No aircraft-specific mapping.
+const MANUAL_A350=Object.freeze({
+  nav:[20,[['nav','LIGHT NAV:0','bool','bool'],['lightMask','LIGHT ON STATES','mask',0,1023],['navExists','ELECTRICAL CIRCUIT EXISTS:20','bool','bool']]],
+  flaps:[21,[['flapsHandleIndex','FLAPS HANDLE INDEX','number',0,20]]],
+  gear:[22,[['gearHandle','GEAR HANDLE POSITION','bool','bool'],['gearCenter','GEAR CENTER POSITION','percent over 100',0,1]]],
+  fcu:[23,[['altitude','AUTOPILOT ALTITUDE LOCK VAR:1','feet',-1500,60000],['heading','AUTOPILOT HEADING LOCK DIR:1','degrees',0,360]]],
+  appr:[24,[['approachHold','AUTOPILOT APPROACH HOLD','bool','bool']]],
+  apu:[25,[['apuSwitch','APU SWITCH','bool','bool'],['apuRpm','APU PCT RPM','percent over 100',0,2]]],
+});
+const A350_NAV_EVENTS=Object.freeze({true:[8201,'NAV_LIGHTS_ON'],false:[8202,'NAV_LIGHTS_OFF']});
+const parkedA350=s=>!!s&&s.onGround===true&&s.parkBrake===true&&s.eng1===0&&s.eng2===0&&
+  Number.isFinite(s.gs)&&s.gs>=0&&s.gs<=1&&Number.isFinite(s.ias)&&s.ias>=0&&s.ias<=3&&
+  Number.isFinite(s.agl)&&s.agl>=-5&&s.agl<=15;
 const EVENT_AIRCRAFT_LOADED=8101, EVENT_FLIGHT_LOADED=8102;
 const EVENT_SIM_STOP=8103, EVENT_SIM_START=8104, EVENT_SIM_STATE=8105, EVENT_PAUSE=8106;
 const MAX_FRAME_AGE=1500;
@@ -68,6 +93,15 @@ class Sim extends EventEmitter {
     this._isFenixTitle = typeof options.isFenixTitle === 'function' ? options.isFenixTitle : null;
     this._isA350Title = typeof options.isA350Title === 'function' ? options.isA350Title : null;
     this._inputDiagnostic = null;
+    this._a350LightSession=null;
+    this._a350LightFrame=null;
+    this._a350LightHold=null;
+    this._a350LightAttempted=false;
+    this._a350LightDefined=false;
+    this._a350Mapped=new Set();
+    this._a350Sent=new Map();
+    this._a350LastDispatch=null;
+    this._a350Manual=null;this._a350ManualDefs=new Map();
     this.genericState = null;
     this.titleAt = null;
     this.epoch = 0;
@@ -278,6 +312,8 @@ class Sim extends EventEmitter {
   _invalidateIdentity(reason,title='',titleAt=null){
     if(!this._isFenixTitle)return;
     if(this._inputDiagnostic)this._inputDiagnostic.cancel();
+    if(this._a350Manual)this._a350Manual.cancel();
+    this.disableA350GroundLights();this._a350Sent.clear();this._a350LastDispatch=null;
     this.epoch++;
     this.title=cleanTitle(title);
     this.titleAt=titleAt;
@@ -327,6 +363,7 @@ class Sim extends EventEmitter {
     this._simRunning=null;this._simPaused=false;this._gotData=false;
     this._fenixDefined=false;this._fenixDefineAttempted=false;
     this._fenixExtras={};
+    this._a350LightAttempted=false;this._a350LightDefined=false;this._a350Mapped.clear();this._a350ManualDefs.clear();
     this._simEvents=new Map();this._writeDefs=new Map();
     this._invalidateIdentity('connect');
     for(const [,name,unit] of SIMVARS)h.addToDataDefinition(DEF_GENERIC,name,unit,SimConnectDataType.FLOAT64);
@@ -421,6 +458,10 @@ class Sim extends EventEmitter {
         const frame={...s,title,titleAt:now,t:now,epoch:this.epoch,detailed:false,paused:false};
         this.genericState=frame;
         this.emit('genericState',frame);
+        if(this._canReadA350Lights(this.epoch)&&this._a350LightDefined){
+          if(!parkedA350(frame)){this._a350LightHold=null;}
+          this._guardedRequest('a350lights',DEF_A350_LIGHTS);
+        }
         // Request detailed Fenix data ONLY following a freshly identified
         // generic frame. Do not query Fenix LVARs in A350/unknown flight.
         if(this.genericState===frame&&frame.epoch===this.epoch&&
@@ -428,6 +469,32 @@ class Sim extends EventEmitter {
           this._guardedRequest('detail',DEF_STATE);
           for(const [kind,def] of Object.entries(this._fenixExtras))this._guardedRequest(kind,def);
         }
+        return;
+      }
+      if(p.kind==='a350lights'){
+        if(!this._canReadA350Lights(p.epoch)||p.title!==this.title)return;
+        const s={};
+        for(const [key] of A350_LIGHT_VARS)s[key]=data.readFloat64();
+        const title=cleanTitle(data.readString256());
+        if(title!==this.title){this._invalidateIdentity('a350-light-title-mismatch');return;}
+        const bool=n=>n===0?false:n===1||n===-1?true:null;
+        const mask=Number.isInteger(s.mask)&&s.mask>=0&&s.mask<=1023?s.mask:null;
+        const navRaw=bool(s.navRaw),navMask=mask===null?null:!!(mask&1);
+        const b1=bool(s.eng1),b2=bool(s.eng2);
+        const f={title,epoch:p.epoch,t:now,requestAt:p.at,sequence:id,
+          nav:bool(s.navExists)===true&&navRaw===navMask?navRaw:null,navExists:bool(s.navExists),
+          gs:Number.isFinite(s.gs)?s.gs:null,ias:Number.isFinite(s.ias)?s.ias:null,
+          agl:Number.isFinite(s.agl)?s.agl:null,onGround:bool(s.onGround),parkBrake:bool(s.parkBrake),
+          eng1:b1===null?null:Number(b1),eng2:b2===null?null:Number(b2)};
+        this._lastExtraRequest[p.kind]=id;
+        this._a350LightFrame=f;
+        if(!parkedA350(f)||!parkedA350(this.genericState)||f.nav===null)this._a350LightHold=null;
+        else{
+          const hold=this._a350LightHold;
+          if(!hold||now-hold.last>MAX_FRAME_AGE||f.nav!==hold.nav)this._a350LightHold={first:now,last:now,count:1,nav:f.nav};
+          else {hold.last=now;hold.count++;}
+        }
+        this.emit('a350LightState',{...f});
         return;
       }
       if(p.title!==this.title||!this._fresh(this.titleAt,now)||!this._fenixTitle(this.title))return;
@@ -470,6 +537,7 @@ class Sim extends EventEmitter {
     }catch{
       // Truncated or malformed evidence must not authorize writes.
       if(p.kind==='generic'||p.kind==='detail')this._invalidateIdentity('malformed-frame');
+      else if(p.kind==='a350lights'){this._a350LightFrame=null;this._a350LightHold=null;}
       else if(p.kind==='xpdr'){this.xpdr=undefined;this._xpdrAt=null;}
       else if(['brakes','appr','monitor'].includes(p.kind))this[p.kind]=null;
     }
@@ -484,6 +552,124 @@ class Sim extends EventEmitter {
       epoch===this.epoch&&this._fenixTitle(this.title)&&this._fresh(this.titleAt,now)&&
       !!g&&g.epoch===epoch&&g.title===this.title&&this._fresh(g.t,now)&&
       !!s&&s.detailed===true&&s.epoch===epoch&&s.title===this.title&&this._fresh(s.t,now);
+  }
+
+
+  _canReadA350Lights(epoch){
+    const session=this._a350LightSession;
+    return !!session&&session.epoch===epoch&&session.title===this.title&&this._canEnumerateA350(epoch,session.title);
+  }
+
+  // Called exclusively by the trusted main process after explicit session
+  // V2 confirmation and consent. Never persist or restore automatically.
+  enableA350GroundLights(epoch, confirmedTitle){
+    if(confirmedTitle!==this.title||!this._canEnumerateA350(epoch,confirmedTitle))return false;
+    if(this._canReadA350Lights(epoch))return true;
+    if(!this._a350LightDefined){
+      if(this._a350LightAttempted)return false;
+      this._a350LightAttempted=true;
+      try{
+        for(const [,name,unit] of A350_LIGHT_VARS)this.handle.addToDataDefinition(DEF_A350_LIGHTS,name,unit,SimConnectDataType.FLOAT64);
+        this.handle.addToDataDefinition(DEF_A350_LIGHTS,'TITLE',null,SimConnectDataType.STRING256);
+        this._a350LightDefined=true;
+      }catch{return false;}
+    }
+    this._a350LightSession={epoch,title:confirmedTitle};
+    return true;
+  }
+
+  disableA350GroundLights(){
+    this._a350LightSession=null;this._a350LightFrame=null;this._a350LightHold=null;
+    for(const [id,p] of this._guardRequests)if(p.kind==='a350lights')this._guardRequests.delete(id);
+  }
+
+  getA350LightStatus(epoch){
+    if(!this._canReadA350Lights(epoch))return null;
+    const f=this._a350LightFrame;
+    if(!f||f.epoch!==epoch||f.title!==this.title||!this._fresh(f.t))return null;
+    return {...f};
+  }
+
+  // Only the candidate NAV action, only while positively parked on ground,
+  // engines off. A manual controller must additionally validate cockpit
+  // switch/visual behavior; SimConnect state alone is not aircraft proof.
+  // Return true for a dispatch, false if already indicated at target.
+  setA350Light(epoch,id,on){
+    if(id!=='nav'||typeof on!=='boolean')throw Error('Action A350 non autorisée');
+    const f=this.getA350LightStatus(epoch),h=this.handle,hold=this._a350LightHold;
+    if(!f||f.nav===null||!parkedA350(f)||!parkedA350(this.genericState)||
+       !hold||hold.nav!==f.nav||hold.count<3||hold.last-hold.first<500||!this._fresh(hold.last))
+      throw Error('A350 : stationnement ou état NAV non confirmé');
+    if(f.nav===on)return false;
+    // At most ON/OFF/ON in an epoch (qualification then preparation).
+    // An opposite fresh post-send state must corroborate the prior action;
+    // a failed/timed-out action can never be retried in this session.
+    const action='nav:'+on, count=this._a350Sent.get(action)||0, prev=this._a350LastDispatch;
+    if(count>=(on?2:1)||prev&&(prev.on===on||f.nav!==prev.on||f.sequence<=prev.sequence||f.requestAt<prev.at))
+      throw Error('A350 : action déjà tentée ou transition précédente non confirmée');
+    const [eventId,eventName]=A350_NAV_EVENTS[String(on)];
+    this._a350Sent.set(action,count+1);
+    this._a350LastDispatch={on,sequence:f.sequence,at:Date.now()};
+    if(!this._a350Mapped.has(eventId)){
+      h.mapClientEventToSimEvent(eventId,eventName);
+      this._a350Mapped.add(eventId);
+    }
+    // Discard all requests which predate the dispatch. Their delayed data
+    // cannot count as post-command readback.
+    for(const [req,p] of this._guardRequests)if(p.kind==='a350lights')this._guardRequests.delete(req);
+    this._a350LightHold=null;
+    if(this.handle!==h||!this._canReadA350Lights(epoch))throw Error('A350 : identité changée');
+    h.transmitClientEvent(SimConnectConstants.OBJECT_ID_USER,eventId,0,1,EventFlag.EVENT_FLAG_GROUPID_IS_PRIORITY);
+    return true;
+  }
+
+
+  async readA350ManualEvidence(epoch,kind){
+    const no=status=>({status,kind,values:{}});
+    if(typeof kind!=='string'||!Object.hasOwn(MANUAL_A350,kind))return {status:'unsupported',kind:null,values:{}};
+    const h=this.handle,title=this.title;
+    if(!this._canEnumerateA350(epoch,title))return no('identity-changed');
+    if(this._a350Manual)return no('busy');
+    const [def,vars]=MANUAL_A350[kind];
+    if(!this._a350ManualDefs.has(kind)){
+      try{
+        for(const [,name,unit] of vars)h.addToDataDefinition(def,name,unit,SimConnectDataType.FLOAT64);
+        h.addToDataDefinition(def,'TITLE',null,SimConnectDataType.STRING256);
+        this._a350ManualDefs.set(kind,true);
+      }catch{this._a350ManualDefs.set(kind,false);}
+    }
+    if(!this._a350ManualDefs.get(kind))return no('unsupported');
+    const requestID=++this._guardSequence;
+    return new Promise(resolve=>{
+      let done=false,timer;
+      const finish=result=>{
+        if(done)return;done=true;clearTimeout(timer);
+        h.removeListener('simObjectData',onData);
+        if(this._a350Manual?.requestID===requestID)this._a350Manual=null;
+        resolve(result);
+      };
+      const onData=d=>{
+        if(d?.requestID!==requestID)return;
+        if(this.handle!==h||!this._canEnumerateA350(epoch,title)){finish(no('identity-changed'));return;}
+        if(d.defineID!==undefined&&d.defineID!==def){finish(no('unsupported'));return;}
+        try{
+          const values={};
+          for(const [key,,,min,max] of vars){
+            const x=d.data.readFloat64();
+            values[key]=min==='bool'?x===0?false:x===1||x===-1?true:null:
+              Number.isFinite(x)&&x>=min&&x<=max&&(!['flapsHandleIndex','lightMask'].includes(key)||Number.isInteger(x))?x:null;
+          }
+          if(cleanTitle(d.data.readString256())!==title){finish(no('identity-changed'));return;}
+          if(kind==='nav'&&(!values.navExists||values.lightMask===null||values.nav!==!!(values.lightMask&1)))values.nav=null;
+          finish({status:'observed',kind,t:Date.now(),values});
+        }catch{finish(no('unsupported'));}
+      };
+      this._a350Manual={requestID,cancel:()=>finish(no('identity-changed'))};
+      h.on('simObjectData',onData);
+      timer=setTimeout(()=>finish(no(this.handle===h&&this._canEnumerateA350(epoch,title)?'timeout':'identity-changed')),1500);
+      try{h.requestDataOnSimObject(requestID,def,SimConnectConstants.OBJECT_ID_USER,SimConnectPeriod.ONCE);}
+      catch{finish(no('unsupported'));}
+    });
   }
 
   inputDiagnostics(){
@@ -586,4 +772,4 @@ class Sim extends EventEmitter {
   }
 }
 
-module.exports = { Sim, SIMVARS };
+module.exports = { Sim, SIMVARS, A350_LIGHT_VARS };

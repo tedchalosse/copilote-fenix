@@ -24,6 +24,8 @@ const { openGuidePage } = require('./src/core/azure-guide');
 const { LocalVoice } = require('./src/core/local-voice');
 const { AircraftSessionGate, fenixTitle, sharedSettingsPatch, readOnlyPrefs, patchReadOnlyPrefs } = require('./src/core/aircraft-session');
 const { A350ReadOnly, identifyA350 } = require('./src/core/a350-readonly');
+const {A350GroundActions,safe:groundSafe,fresh:groundFresh}=require('./src/core/a350-ground-actions');
+const {A350ManualDiagnostic}=require('./src/core/a350-manual-diagnostic');
 const { SpeechOutput, engineFor, voiceForLocal } = require('./src/core/speech-output');
 
 const MODEL_URL = 'https://ccoreilly.github.io/vosk-browser/models/vosk-model-small-en-us-0.15.tar.gz';
@@ -81,6 +83,9 @@ const fenix = new FenixApi(log);
 const sessions=new AircraftSessionGate(sim,fenix);
 let aircraft=null,fenixToken=null,identity=null,manualConfirmedTitle=null,a350Report=null,a350Prefs=null;
 const a350=new A350ReadOnly();
+let a350ActionLast='';
+const a350Actions=new A350GroundActions(sim,{onChange:r=>{const key=JSON.stringify(r);if(key!==a350ActionLast){a350ActionLast=key;send('a350:actions',r);}}});
+const a350Manual=new A350ManualDiagnostic(sim,{onChange:r=>send('a350:manual',r)});
 const atcLat = new AtcLat(log);
 let voice = null, localVoice = null, speechOutput = null;
 let speechChain = Promise.resolve(), speechEpoch = 0, speechSignature = '';
@@ -185,7 +190,7 @@ function adoptIdentity(info){
   identity=info;
   if(demo)return;
   // Every new identity/epoch revokes the old transport permanently.
-  manualConfirmedTitle=null;a350.reset();a350Report=null;
+  manualConfirmedTitle=null;a350.reset();a350Report=null;a350Actions.reset('Identité changée : commandes désactivées.');a350Manual.reset();
   retireCopilot();
   chartsLink.invalidate('Avion changé ou identité à vérifier.');refreshCharts();
   const mode=currentIdentityMode(info);
@@ -236,13 +241,13 @@ function wireCopilot() {
   fenix.on('screen',(side,xml)=>{if(!demo&&fenixAllowed())copilot.onMcduScreen(side,xml);});
   atcLat.on('state',st=>{if(!demo&&fenixAllowed()){copilot.setAtcLat(st,atcLat);if(copilot.atc==='atclat'||copilot.settings.atcMode==='auto')chartsLink.updateATC(st);else chartsLink.updateATC(null);refreshCharts();}});
   atcLat.on('connection',v=>{if(!v&&fenixAllowed()){copilot.setAtcLat(null,atcLat);chartsLink.updateATC(null);refreshCharts();}});
-  setInterval(()=>refreshCharts(),1000).unref();sim.start();atcLat.start();
+  setInterval(()=>refreshCharts(),1000).unref();setInterval(()=>a350Actions.tick(),250).unref();sim.start();atcLat.start();
 }
 function startDemo() {
   // A350/unknown connected aircraft never use the Fenix demonstration
   // controller; the existing demo remains available offline or in Fenix.
   if(sim.connected&&status.profileMode.startsWith('a350'))return {ok:false,error:'Démonstration Fenix indisponible sur cet avion.'};
-  stopDemo();retireCopilot();fenix.stop();
+  stopDemo();a350Actions.reset();retireCopilot();fenix.stop();
   chartsLink.invalidate('Mode démonstration : aucun plan ATC réel comparé.');refreshCharts();
   demo=new DemoFlight();
   aircraft.demo=demo;copilot.paused=false;copilot.timeScale=demo.speed;copilot.settleMs=0;
@@ -337,7 +342,7 @@ function createWindow() {
     send('status', status);
     send('settings', copilotSafeSettings());
     send('speech:status', speechStatus());
-    send('a350:state',a350Report);
+    send('a350:state',a350Report);send('a350:actions',a350Actions.snapshot());send('a350:manual',a350Manual.snapshot());
     send('checklists', CHECKLISTS.map((c) => ({ id: c.id, name: c.name, count: c.items.length })));
     send('atc', { mode: copilot.atc, detected: copilot.beyondDetected, atcLat: !!copilot.atcLat });
     refreshCharts(true);
@@ -450,11 +455,23 @@ app.whenReady().then(async () => {
     if(!current.recognized||current.status!=='candidate')return {ok:false};
     manualConfirmedTitle=identity.title;return {ok:true};
   });
+  const verifiedA350=()=>!demo&&sim.connected&&status.profileMode==='a350-confirmed'&&identity?.title&&Date.now()-identity.titleAt<=1500&&a350Report?.identity?.confirmed===true;
+  ipcMain.handle('a350:groundEnable',e=>{
+    if(!trustedSpeechEvent(e)||!verifiedA350()||a350Manual.pending||!groundSafe(sim.genericState)||!groundFresh(sim.genericState,Date.now()))return {ok:false,error:'A350-900 V2 confirmé requis, termine la capture manuelle.'};
+    return {ok:a350Actions.enable(identity.epoch,identity.title),error:'Parking et identité fraîche requis.'};
+  });
+  ipcMain.handle('a350:groundStop',e=>{if(!trustedSpeechEvent(e))return {ok:false};a350Actions.reset('Arrêt demandé par le pilote.',true);return {ok:true};});
+  ipcMain.handle('a350:groundTest',(e,target)=>({ok:!!trustedSpeechEvent(e)&&!!verifiedA350()&&typeof target==='boolean'&&a350Actions.test('nav',target)}));
+  ipcMain.handle('a350:groundVisual',(e,yes)=>({ok:!!trustedSpeechEvent(e)&&!!verifiedA350()&&typeof yes==='boolean'&&a350Actions.confirmVisual(yes)}));
+  ipcMain.handle('a350:groundPrepare',e=>({ok:!!trustedSpeechEvent(e)&&!!verifiedA350()&&a350Actions.prepare()}));
+  ipcMain.handle('a350:manualBefore',async(e,kind)=>({ok:!!trustedSpeechEvent(e)&&!!verifiedA350()&&!a350Actions.enabled&&await a350Manual.before(kind,identity.epoch,identity.title)}));
+  ipcMain.handle('a350:manualAfter',async(e)=>({ok:!!trustedSpeechEvent(e)&&!!verifiedA350()&&!a350Actions.enabled&&await a350Manual.after()}));
+  ipcMain.handle('a350:manualCancel',e=>{if(!trustedSpeechEvent(e))return {ok:false};a350Manual.cancel();return {ok:true};});
   ipcMain.handle('a350:diagnostic',async(e)=>{
     if(!trustedSpeechEvent(e)||demo||!(a350Report?.identity?.confirmed||a350Report?.identity?.status==='candidate'))return {ok:false,error:'A350-900 non observé.'};
     const epoch=identity?.epoch;
     const entry=a350Report.diagnostic;
-    const diagnostic={profile:'iniBuilds A350-900 V2 · lecture seule',version:app.getVersion(),generatedAt:new Date().toISOString(),diagnostic:entry,inputEvents:sim.inputDiagnostics()};
+    const diagnostic={profile:'iniBuilds A350-900 V2 · lecture seule par défaut / NAV expérimental',version:app.getVersion(),generatedAt:new Date().toISOString(),diagnostic:entry,groundLightTests:a350Actions.snapshot(),manualObservations:a350Manual.snapshot().records,inputEvents:sim.inputDiagnostics()};
     try{
       const r=await dialog.showSaveDialog(win,{title:'Exporter le diagnostic A350 sans données personnelles',defaultPath:'Copilote-A350-diagnostic.json',filters:[{name:'JSON',extensions:['json']}]});
       if(r.canceled||!r.filePath)return {ok:false,canceled:true};
@@ -505,7 +522,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('will-quit', () => {
-  localVoice?.close();
+  a350Actions.reset();localVoice?.close();
   debrief?.finish('closed');
   globalShortcut.unregisterAll();
   sim.stop();

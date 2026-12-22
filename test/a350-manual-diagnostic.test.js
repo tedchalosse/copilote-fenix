@@ -1,0 +1,7 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {A350ManualDiagnostic}=require('../src/core/a350-manual-diagnostic');
+const fixture=()=>{let now=10000, val=0, calls=[],title='iniBuilds A350-900 V2';const sim={genericState:{title,epoch:1,t:now,onGround:true,parkBrake:true,eng1:0,eng2:0,gs:0,ias:0,agl:0},readA350ManualEvidence:async(e,k)=>{calls.push([e,k]);return {status:'observed',kind:k,t:now,values:{flapsHandleIndex:val,private:'never',key:'secret'}};}};const c=new A350ManualDiagnostic(sim,{clock:()=>now});return {sim,c,calls,title,set:n=>{val=n;}};};
+test('explicit before and after read only, strip unrelated fields and report differences',async()=>{const {c,calls,title,set}=fixture();assert.equal(await c.before('arbitrary',1,title),false);assert(await c.before('flaps',1,title));set(2);assert(await c.after());assert.deepEqual(calls,[[1,'flaps'],[1,'flaps']]);assert.deepEqual(c.snapshot().records[0].changed,['flapsHandleIndex']);assert.deepEqual(c.snapshot().records[0].after.values,{flapsHandleIndex:2});});
+test('unverified or changed identity/parked state blocks before/after; cancel cannot produce observation',async()=>{const {c,sim,calls,title}=fixture();sim.genericState.onGround=false;assert.equal(await c.before('gear',1,title),false);sim.genericState.onGround=true;assert(await c.before('flaps',1,title));sim.genericState.epoch=2;assert.equal(await c.after(),false);c.cancel();assert.equal(await c.after(),false);assert.equal(calls.length,1);assert.deepEqual(c.snapshot().records,[]);});

@@ -76,11 +76,44 @@
         <section class="card hidden" id="a350Panel" aria-label="Profil avion consultatif">
           <div class="cardhead"><span class="label" id="a350Name">PROFIL A350-900 V2 · LECTURE SEULE</span><span id="a350Tag" class="tag">En attente</span></div>
           <p id="a350Identity" class="hint" aria-live="polite">Aucune identité validée.</p>
-          <p class="hint">Simulation uniquement. Le Copilote n'envoie aucune commande à cet avion. Les systèmes, FMS, TOD, vitesses V et modes propriétaires restent à vérifier dans le cockpit.</p>
+          <p class="hint">Simulation uniquement. Lecture des indications par défaut. Les systèmes, FMS, TOD, vitesses V, train, volets et modes propriétaires restent sous ton contrôle.</p>
           <div class="row-btns">
             <button type="button" class="btn primary hidden" id="a350Confirm">Je confirme iniBuilds A350-900 V2 (iniManager)</button>
             <button type="button" class="btn ghost-dark hidden" id="a350Diagnostic">Exporter le diagnostic local</button>
             <span class="hint" role="status" id="a350ActionState"></span>
+          </div>
+          <div id="a350GroundPanel" class="hidden">
+            <h3>Manipulations expérimentales · feux NAV au parking</h3>
+            <p class="hint">Aucune commande au lancement. Vérifie que le frein de parc est serré, moteurs arrêtés, avion immobile. V2 ne garantit pas la compatibilité des commandes génériques MSFS.</p>
+            <div class="row-btns">
+              <button type="button" class="btn primary" id="a350GroundEnable">Activer le test NAV au parking</button>
+              <button type="button" class="btn" id="a350GroundStop" disabled>STOP · désactiver</button>
+            </div>
+            <p id="a350GroundState" class="hint" role="status">Désactivé : indications seulement.</p>
+            <p id="a350NavState" class="hint">Feux NAV : inconnus.</p>
+            <div class="row-btns">
+              <button type="button" class="btn" id="a350NavOn" disabled>Tester NAV ON</button>
+              <button type="button" class="btn" id="a350NavOff" disabled>Tester NAV OFF</button>
+              <button type="button" class="btn primary" id="a350GroundPrepare" disabled>Préparation au parking · une fois</button>
+            </div>
+            <div class="row-btns hidden" id="a350VisualPanel">
+              <span class="hint">Vérifie le sélecteur ET l'effet visuel du feu dans MSFS.</span>
+              <button type="button" class="btn primary" id="a350VisualYes">Oui, changement réel</button>
+              <button type="button" class="btn" id="a350VisualNo">Non / pas sûr</button>
+            </div>
+            <p class="hint">Après qualification visuelle de NAV ON, la préparation applique uniquement ce feu s'il est éteint. Un seul envoi, retour MSFS obligatoire, aucun réessai ni action en vol. Le STOP ne rend pas les gestes déjà effectués.</p>
+            <h3>Relevé manuel pour les prochaines commandes</h3>
+            <p class="hint">Arrête d’abord le test NAV. Reste au parking, moteurs arrêtés et frein serré ; effectue uniquement un geste que l’avion permet dans cet état. Ne force pas le train ni les systèmes en cas de refus.</p>
+            <div class="row-btns">
+              <select id="a350ManualKind" aria-label="Commande manuelle observée">
+                <option value="nav">Feux NAV</option><option value="flaps">Volets</option><option value="gear">Train</option><option value="fcu">FCU (sélections)</option><option value="appr">APPR</option><option value="apu">APU</option>
+              </select>
+              <button type="button" class="btn" id="a350ManualBefore">Capturer AVANT</button>
+              <button type="button" class="btn" id="a350ManualAfter" disabled>Capturer APRÈS</button>
+              <button type="button" class="btn" id="a350ManualCancel" disabled>Annuler relevé</button>
+            </div>
+            <p class="hint" id="a350ManualState" role="status">Choisis une commande puis capture avant/après.</p>
+            <p class="hint">Le diagnostic exporte les différences d'indications génériques et les noms d'InputEvents disponibles localement. Pas de mapping automatique ni d'envoi Internet.</p>
           </div>
           <div id="a350Telemetry" class="a350-telemetry" aria-live="polite"></div>
           <h3 id="a350Phase">Phase inconnue</h3>

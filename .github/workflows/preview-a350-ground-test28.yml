@@ -1,0 +1,80 @@
+# Version de test : fabrique l'installateur SANS rien publier (personne ne la reçoit en mise à jour).
+# Se lance quand on pousse une branche « test-… ». L'installateur est dans les fichiers du lancement (onglet Actions).
+name: Vérifier Copilote Fenix Test.28
+on:
+  push:
+    branches: ['preview-a350-ground-0.6.0-test.28']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/preview-a350-ground-0.6.0-test.28'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vérifier le profil Fenix inchangé
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git cat-file blob HEAD:src/profiles/fenix-a320.json | sha256sum | cut -d ' ' -f 1)" = "4e3ca0e2a612a3003ede528e1b7a40e4986d12d61409696615752362b4edf094"
+          # Windows Git may translate LF to CRLF on checkout. Restore the exact
+          # verified blob for the test and installer, never edit the Git object.
+          git -c core.autocrlf=false checkout-index -f -- src/profiles/fenix-a320.json
+          echo "4e3ca0e2a612a3003ede528e1b7a40e4986d12d61409696615752362b4edf094  src/profiles/fenix-a320.json" | sha256sum -c -
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Vérifier l’interface dans Electron
+        timeout-minutes: 2
+        run: npx --no-install electron test/ui-integrated.cjs
+      - name: Démarrer l'application Windows et ouvrir la démo Fenix sans simulateur
+        timeout-minutes: 2
+        shell: bash
+        env:
+          COPILOTE_SHOT: smoke-fenix.png
+          COPILOTE_SHOT_WAIT: 9000
+        run: |
+          npx --no-install electron .
+          node -e "const fs=require('node:fs');const a=fs.readFileSync('smoke-fenix.png');if(a.length<10000||a.subarray(1,4).toString()!=='PNG')process.exit(1);fs.unlinkSync('smoke-fenix.png');"
+      - name: Générer et vérifier des annonces Kokoro réelles sur Windows
+        timeout-minutes: 8
+        run: node test/local-voice-real.cjs
+      - name: Ranger les échantillons vocaux
+        uses: actions/upload-artifact@v4
+        with:
+          name: Copilote-Kokoro-samples-test28
+          path: voice-samples/*.wav
+          retention-days: 30
+      - name: Tests
+        run: npm test
+      - name: Fabriquer l'installateur
+        run: npm run dist
+      - name: Vérifier installateur et manifeste Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          node <<'NODE'
+          const fs=require('node:fs'), crypto=require('node:crypto'), assert=require('node:assert/strict');
+          const file='Copilote-Fenix-Setup-0.6.0-test.28.exe';
+          const exe=fs.readFileSync('dist/'+file);
+          assert.equal(exe.subarray(0,2).toString(),'MZ');
+          const manifest=fs.readFileSync('dist/test.yml','utf8').replace(/\r/g,'').split('\n').map(l=>l.trim());
+          const hash=crypto.createHash('sha512').update(exe).digest('base64');
+          for(const line of ['version: 0.6.0-test.28','path: '+file,'- url: '+file,'sha512: '+hash,'size: '+exe.length])
+            assert.ok(manifest.includes(line),'Entrée manquante : '+line);
+          const map=JSON.parse(require('node:zlib').gunzipSync(fs.readFileSync('dist/'+file+'.blockmap')));
+          assert.equal(map.version,'2');
+          assert.equal(map.files[0].sizes.reduce((sum,n)=>sum+n,0),exe.length);
+          NODE
+      - name: Ranger l'installateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: Copilote-a350-ground-0.6.0-test.28
+          path: |
+            dist/Copilote-Fenix-Setup-*.exe
+            dist/Copilote-Fenix-Setup-*.exe.blockmap
+            dist/test.yml
+          retention-days: 30

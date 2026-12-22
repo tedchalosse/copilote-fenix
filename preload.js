@@ -1,7 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
-const channels = ['status', 'bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'checklists', 'settings', 'atc', 'voice:progress', 'voice:ptt', 'speak', 'speech:status', 'update', 'approach-monitor','charts:state','a350:state','speech:reset'];
+const channels = ['status', 'bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'checklists', 'settings', 'atc', 'voice:progress', 'voice:ptt', 'speak', 'speech:status', 'update', 'approach-monitor','charts:state','a350:state','a350:actions','a350:manual','speech:reset'];
 
 contextBridge.exposeInMainWorld('copilote', {
   on(channel, fn) {
@@ -11,6 +11,14 @@ contextBridge.exposeInMainWorld('copilote', {
   cmd: (c) => ipcRenderer.invoke('cmd', c),
   confirmA350:()=>ipcRenderer.invoke('a350:confirmV2'),
   exportA350:()=>ipcRenderer.invoke('a350:diagnostic'),
+  enableA350Ground:()=>ipcRenderer.invoke('a350:groundEnable'),
+  stopA350Ground:()=>ipcRenderer.invoke('a350:groundStop'),
+  testA350Ground:on=>ipcRenderer.invoke('a350:groundTest',on),
+  confirmA350Ground:yes=>ipcRenderer.invoke('a350:groundVisual',yes),
+  prepareA350Ground:()=>ipcRenderer.invoke('a350:groundPrepare'),
+  a350ManualBefore:kind=>ipcRenderer.invoke('a350:manualBefore',kind),
+  a350ManualAfter:()=>ipcRenderer.invoke('a350:manualAfter'),
+  a350ManualCancel:()=>ipcRenderer.invoke('a350:manualCancel'),
   answer: (yes) => ipcRenderer.invoke('answer', yes),
   debrief:()=>ipcRenderer.invoke('debrief:get'),
   chartsChoose:()=>ipcRenderer.invoke('charts:choose'), chartsClear:()=>ipcRenderer.invoke('charts:clear'), chartsStatus:()=>ipcRenderer.invoke('charts:status'),

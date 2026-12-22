@@ -1,4 +1,15 @@
 [
+  {
+    "version": "0.6.0-test.28",
+    "date": "2026-12-22",
+    "added": [
+      "A350-900 V2 : test expérimental feux de navigation au parking, activable uniquement par le pilote.",
+      "Commande SDK explicite, preuve de circuit et double retour MSFS, confirmation visuelle obligatoire avant qualification. Arrêt et délai, aucune commande Fenix ni geste en vol.",
+      "Préparation NAV en un clic une fois qualifiée ; relevé manuel avant/après des indications NAV, volets, train, FCU, APPR et APU pour les prochains mappages."
+    ],
+    "fixed": [],
+    "removed": []
+  },
   {"version":"0.6.0-test.27","date":"2026-12-22","added":["Premier profil iniBuilds A350-900 V2 en lecture seule : télémétrie MSFS générique, phases et annonces observées, suggestions manuelles et diagnostic local. Confirmation de la version si le titre ne suffit pas.","Séparation stricte des profils : le contrôleur Fenix ne reçoit aucune donnée ni commande A350, et ses anciennes capacités sont révoquées au changement d’avion. Profil Fenix inchangé."],"fixed":[],"removed":[]},
   {"version":"0.6.0-test.26","date":"2026-12-22","added":["Moteur vocal local Kokoro : voix neuronales anglaises George/Emma, téléchargement explicite du pack officiel, synthèse hors ligne et sans clé Azure après installation.","Azure conserve sa configuration, guide et voix ; aucun basculement automatique d’un moteur vers l’autre."],"fixed":[],"removed":[]},
   {"version":"0.6.0-test.25","date":"2026-12-22","added":["Guide Azure intégré dans Réglages > Voix et sons : ressource Speech F0, clé et région locales, choix de voix, test et trois liens Microsoft officiels.","Guide automatiquement proposé sans clé, réutilisation inchangée de la clé ATC si disponible ; aucun compte ni ressource créé par le Copilote."],"fixed":[],"removed":[]},
