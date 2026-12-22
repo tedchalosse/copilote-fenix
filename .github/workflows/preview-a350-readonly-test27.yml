@@ -17,12 +17,27 @@ jobs:
           node-version: 22
       - name: Vérifier le profil Fenix inchangé
         shell: bash
-        run: echo "4e3ca0e2a612a3003ede528e1b7a40e4986d12d61409696615752362b4edf094  src/profiles/fenix-a320.json" | sha256sum -c -
+        run: |
+          set -euo pipefail
+          test "$(git cat-file blob HEAD:src/profiles/fenix-a320.json | sha256sum | cut -d ' ' -f 1)" = "4e3ca0e2a612a3003ede528e1b7a40e4986d12d61409696615752362b4edf094"
+          # Windows Git may translate LF to CRLF on checkout. Restore the exact
+          # verified blob for the test and installer, never edit the Git object.
+          git -c core.autocrlf=false checkout-index -f -- src/profiles/fenix-a320.json
+          echo "4e3ca0e2a612a3003ede528e1b7a40e4986d12d61409696615752362b4edf094  src/profiles/fenix-a320.json" | sha256sum -c -
       - name: Installer les dépendances
         run: npm ci
       - name: Vérifier l’interface dans Electron
         timeout-minutes: 2
         run: npx --no-install electron test/ui-integrated.cjs
+      - name: Démarrer l'application Windows et ouvrir la démo Fenix sans simulateur
+        timeout-minutes: 2
+        shell: bash
+        env:
+          COPILOTE_SHOT: smoke-fenix.png
+          COPILOTE_SHOT_WAIT: 9000
+        run: |
+          npx --no-install electron .
+          node -e "const fs=require('node:fs');const a=fs.readFileSync('smoke-fenix.png');if(a.length<10000||a.subarray(1,4).toString()!=='PNG')process.exit(1);fs.unlinkSync('smoke-fenix.png');"
       - name: Générer et vérifier des annonces Kokoro réelles sur Windows
         timeout-minutes: 8
         run: node test/local-voice-real.cjs
