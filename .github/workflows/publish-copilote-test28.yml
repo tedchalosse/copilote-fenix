@@ -1,0 +1,102 @@
+name: Publier Copilote Fenix Test.28 validée
+on:
+  push:
+    branches: ['publish-a350-ground-0.6.0-test.28']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/publish-a350-ground-0.6.0-test.28'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: tedchalosse/copilote-fenix
+      TARGET: d952e5522d47a109c4d1beef7e2ffa7f27643d39
+      V: 0.6.0-test.28
+      RUN: '51158647781'
+      ARTIFACT: '17590860434'
+    steps:
+      - name: Vérifier et récupérer la build Windows déjà validée
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$TARGET" '.conclusion=="success" and .head_sha==$sha and .head_branch=="preview-a350-ground-0.6.0-test.28"' run.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT" > artifact.json
+          jq -e --arg sha "$TARGET" '.name=="Copilote-a350-ground-0.6.0-test.28" and .workflow_run.head_sha==$sha and .workflow_run.id==51158647781 and .expired==false and .digest=="sha256:cbfab286da5bf6c688875f148b3cfbd31a22855bf8e661f68bca94a1d1210d05"' artifact.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT/zip" > verified.zip
+          echo "cbfab286da5bf6c688875f148b3cfbd31a22855bf8e661f68bca94a1d1210d05  verified.zip" | sha256sum -c -
+          mkdir dist
+          unzip -q verified.zip -d dist
+          python - <<'PY'
+          import pathlib,hashlib,base64,gzip,json,re,os
+          d=pathlib.Path('dist')
+          v=os.environ['V']
+          file='Copilote-Fenix-Setup-'+v+'.exe'
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          exe=(d/file).read_bytes()
+          assert exe[:2]==b'MZ'
+          manifest=(d/'test.yml').read_text()
+          digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
+          assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s+size:\s*'+str(len(exe))+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s*- url:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert len(re.findall(re.escape(digest),manifest))>=2
+          bm=json.loads(gzip.decompress((d/(file+'.blockmap')).read_bytes()))
+          assert bm['version']=='2' and sum(bm['files'][0]['sizes'])==len(exe)
+          print('Version, binaire, manifeste et blockmap vérifiés.')
+          PY
+          sha256sum dist/*
+      - name: Publier uniquement la version Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## Copilote Fenix Test.28 — profil A350-900 V2 expérimental
+          - Le profil Fenix et ses automatisations restent distincts ; le fichier du profil Fenix est strictement identique à Test.26.
+          - A350 : télémétrie et annonces consultatives, version V2 à confirmer si nécessaire. Au parking, moteur arrêté, frein serré, activation explicite du test NAV ON/OFF. Seule la commande générique NAV du SDK est candidate : vérification du circuit, double lecture MSFS après envoi, confirmation visuelle obligatoire avant qualification. Une commande bornée, STOP et délai, jamais de relance automatique.
+          - Une fois l'allumage NAV qualifié, préparation NAV au parking en un clic si l'état nécessite l'action. Aucune action automatique A350 en vol ; aucun mapping constructeur non validé, FCU, MCDU, train, volets, APPR ou APU.
+          - Relevé manuel local avant/après des indications NAV, volets, train, FCU, APPR et APU au parking ; diagnostic JSON local, sans transmission externe, avec noms d'InputEvents disponibles.
+          - Les deux voix locales George et Emma et l'option Azure restent disponibles.
+          154 tests Windows réussis, interface Electron vérifiée, application démarrée et démo Fenix, vraies synthèses Windows des deux voix non silencieuses, installateur/manifeste vérifiés. Compatibilité réelle NAV et essai en vol MSFS A350/Fenix restant à réaliser. Pour simulation uniquement.
+          Canal Test exclusivement. Stable inchangée.
+          NOTES
+          main_before="$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)"
+          test "$main_before" = '45655e5c51f0583cd959f15d3d66ed5db4433dd5'
+          gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s '[.[][]|select(.draft==false and .prerelease==false)|{id,tag_name,assets:[.assets[]|{id,name,size,digest}]}]|sort_by(.id)' > stable.before.json
+          if gh api "repos/$REPO/git/ref/tags/v$V" >/dev/null 2>&1; then
+            echo "Tag déjà présent, aucun remplacement." >&2
+            exit 1
+          fi
+          if gh release view "v$V" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release déjà présente, aucune modification automatique." >&2
+            exit 1
+          fi
+          gh release create "v$V" --repo "$REPO" --draft --prerelease --latest=false --target "$TARGET" --title "Copilote Fenix $V (test)" --notes-file notes.md "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/test.yml
+          gh release view "v$V" --repo "$REPO" --json isDraft,isPrerelease,targetCommitish,assets > draft.json
+          jq -e --arg sha "$TARGET" '.isDraft and .isPrerelease and .targetCommitish==$sha and (.assets|length)==3' draft.json
+          mkdir upload-check
+          gh release download "v$V" --repo "$REPO" --dir upload-check
+          for f in "Copilote-Fenix-Setup-$V.exe" "Copilote-Fenix-Setup-$V.exe.blockmap" test.yml; do
+            cmp "dist/$f" "upload-check/$f"
+          done
+          gh release edit "v$V" --repo "$REPO" --draft=false --prerelease --latest=false
+          gh api "repos/$REPO/releases/tags/v$V" > release.json
+          jq -e --arg sha "$TARGET" --arg tag "v$V" '.draft==false and .prerelease==true and .target_commitish==$sha and .tag_name==$tag and (.assets|length)==3' release.json
+          gh api "repos/$REPO/git/ref/tags/v$V" > tag.json
+          jq -e --arg sha "$TARGET" '.object.type=="commit" and .object.sha==$sha' tag.json
+          mkdir published-check
+          gh release download "v$V" --repo "$REPO" --dir published-check
+          for f in "Copilote-Fenix-Setup-$V.exe" "Copilote-Fenix-Setup-$V.exe.blockmap" test.yml; do
+            cmp "dist/$f" "published-check/$f"
+          done
+          sha256sum published-check/*
+          test "$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)" = "$main_before"
+          gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s '[.[][]|select(.draft==false and .prerelease==false)|{id,tag_name,assets:[.assets[]|{id,name,size,digest}]}]|sort_by(.id)' > stable.after.json
+          cmp stable.before.json stable.after.json
+          jq -r '.html_url, (.assets[]|[.name,.size,.digest]|@tsv)' release.json
+          echo "Publication Test exacte vérifiée ; main et stable inchangées."
