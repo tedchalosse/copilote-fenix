@@ -22,7 +22,7 @@ jobs:
           test "$(git cat-file blob HEAD:src/profiles/fenix-a320.json | sha256sum | cut -d ' ' -f 1)" = "4e3ca0e2a612a3003ede528e1b7a40e4986d12d61409696615752362b4edf094"
           # Windows Git may translate LF to CRLF on checkout. Restore the exact
           # verified blob for the test and installer, never edit the Git object.
-          git -c core.autocrlf=false checkout-index -f -- src/profiles/fenix-a320.json
+          git cat-file blob HEAD:src/profiles/fenix-a320.json > src/profiles/fenix-a320.json
           echo "4e3ca0e2a612a3003ede528e1b7a40e4986d12d61409696615752362b4edf094  src/profiles/fenix-a320.json" | sha256sum -c -
       - name: Vérifier les deux moteurs et interfaces identiques à Test.28
         shell: bash
