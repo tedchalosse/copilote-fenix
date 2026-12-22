@@ -17,8 +17,6 @@ jobs:
           node-version: 22
       - name: Installer les dépendances
         run: npm ci
-      - name: Tests
-        run: npm test
       - name: Vérifier l’interface dans Electron
         timeout-minutes: 2
         run: npx --no-install electron test/ui-integrated.cjs
@@ -31,6 +29,8 @@ jobs:
           name: Copilote-Kokoro-samples-test26
           path: voice-samples/*.wav
           retention-days: 30
+      - name: Tests
+        run: npm test
       - name: Fabriquer l'installateur
         run: npm run dist
       - name: Vérifier installateur et manifeste Test

@@ -83,7 +83,7 @@ app.whenReady().then(async()=>{
   win.webContents.send('speech:status',{ready:true,azureReady:true,local:localStatus,engine:'local',voices});await wait();
   assert.match(await run("document.getElementById('speechLocalState').textContent"),/Pack local prêt/);
   assert.equal(await run("document.getElementById('speechLocalInstall').disabled"),true);
-  await run("window.mockAudio=[];window.Audio=function(src){this.src=src;this.play=()=>Promise.resolve();this.pause=()=>{this.paused=true};window.mockAudio.push(this);}");
+  await run("window.mockAudio=[];window.Audio=function(src){this.src=src;this.play=()=>Promise.resolve();this.pause=()=>{this.paused=true};window.mockAudio.push(this);};void 0");
   win.webContents.send('speak',{engine:'azure',mime:'audio/mpeg',audio:'UklGRg=='});await wait();
   assert.equal(await run("mockAudio.length"),0);
   win.webContents.send('speak',{engine:'local',mime:'audio/wav',audio:'UklGRg==',deadline:Date.now()-1});await wait();
