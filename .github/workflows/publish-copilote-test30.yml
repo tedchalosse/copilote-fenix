@@ -1,0 +1,119 @@
+name: Publier Copilote Fenix Test.30 validée
+on:
+  push:
+    branches: ['publish-flight-assist-0.6.0-test.30']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/publish-flight-assist-0.6.0-test.30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: tedchalosse/copilote-fenix
+      TARGET: ff7fbbb3c10463b1f51538a25ba88af7dae54de2
+      V: 0.6.0-test.30
+      RUN: '51465297228'
+      ARTIFACT: '17719575821'
+    steps:
+      - name: Vérifier et récupérer la build Windows déjà validée
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$TARGET" '.conclusion=="success" and .head_sha==$sha and .head_branch=="preview-flight-assist-0.6.0-test.30"' run.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT" > artifact.json
+          jq -e --arg sha "$TARGET" '.name=="Copilote-flight-assist-0.6.0-test.30" and .workflow_run.head_sha==$sha and .workflow_run.id==51465297228 and .expired==false and .digest=="sha256:36c28ff5f5324a88e264783cceb21d64fbe123a109a50624a844df234891c25d"' artifact.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT/zip" > verified.zip
+          echo "36c28ff5f5324a88e264783cceb21d64fbe123a109a50624a844df234891c25d  verified.zip" | sha256sum -c -
+          mkdir dist
+          unzip -q verified.zip -d dist
+          python - <<'PY'
+          import pathlib,hashlib,base64,gzip,json,re,os
+          d=pathlib.Path('dist')
+          v=os.environ['V']
+          file='Copilote-Fenix-Setup-'+v+'.exe'
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          exe=(d/file).read_bytes()
+          assert exe[:2]==b'MZ'
+          manifest=(d/'test.yml').read_text()
+          digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
+          assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s+size:\s*'+str(len(exe))+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s*- url:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert len(re.findall(re.escape(digest),manifest))>=2
+          bm=json.loads(gzip.decompress((d/(file+'.blockmap')).read_bytes()))
+          assert bm['version']=='2' and sum(bm['files'][0]['sizes'])==len(exe)
+          print('Version, binaire, manifeste et blockmap vérifiés.')
+          PY
+          test "$(stat -c %s verified.zip)" = '84024424'
+          cat > exact.sha256 <<'HASHES'
+          16e85829a680379e85091c43e372f13abf5aec8c9e0c33f8d89653a2f614267e  dist/Copilote-Fenix-Setup-0.6.0-test.30.exe
+          f087ef962866a1a279aee73f0fdb0d000a2022e53d1d27aa88bae852a0015f3f  dist/Copilote-Fenix-Setup-0.6.0-test.30.exe.blockmap
+          bbf2015a850e8991664f38476fa92411279725059d6a9d70f99f4683ad52aa17  dist/test.yml
+          HASHES
+          sha256sum -c exact.sha256
+          test "$(stat -c %s dist/Copilote-Fenix-Setup-$V.exe)" = 83933741
+          test "$(stat -c %s dist/Copilote-Fenix-Setup-$V.exe.blockmap)" = 88091
+          test "$(stat -c %s dist/test.yml)" = 380
+      - name: Publier uniquement la version Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## Copilote Test.30 — préparation SimBrief et profils consultatifs
+          - Briefing SimBrief : import explicite du dernier OFP ou JSON local, données datées. Lecture vocale facultative avant connexion MSFS, en segments courts avec le moteur vocal local existant, sans altérer sa fraîcheur.
+          - Surveillance visuelle consultative : même OFP, rotation et clairance LAT ATC corroborés, opt-in. Indications génériques prudentes, rappels dédupliqués, aucune nouvelle commande avion ni demande ATC.
+          - PMDG 777-300ER : profil indépendant d'observation SimConnect générique, aucune commande ni accès FMS/MCP/EICAS propriétaire validé.
+          - A350-900 V2 : relevé FMS/TOD déclaré manuellement au parking, exporté comme observation pilote. Lecture propriétaire du TOD encore non confirmée ; aucun nouveau geste.
+          - Les 26 fichiers moteur/profils préexistants, dont Fenix et voix, sont identiques à Test.29. Le moteur Fenix, ses commandes et ses réglages d'automatisation ne sont pas modifiés.
+          162 tests Windows réussis ; véritable interface Electron, démarrages de l'application et de la démo réussis ; deux synthèses voix locales habituelles et huit segments de briefing réellement synthétisés hors ligne. Installateur, blockmap et manifeste vérifiés. Aucun essai MSFS réel ni import SimBrief utilisateur réel. Simulation uniquement.
+          Canal Test exclusivement. Stable inchangée.
+          NOTES
+          main_before="$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)"
+          test "$main_before" = '45655e5c51f0583cd959f15d3d66ed5db4433dd5'
+          gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s '[.[][]|select(.draft==false and .prerelease==false)|{id,tag_name,assets:[.assets[]|{id,name,size,digest}]}]|sort_by(.id)' > stable.before.json
+          test "$(gh api "repos/$REPO/git/ref/heads/preview-flight-assist-$V" --jq .object.sha)" = "$TARGET"
+          test "$(gh api "repos/$REPO/git/ref/tags/v0.6.0-test.29" --jq .object.sha)" = '92aca13bbea30a5cc0de966183dbe1933d880bb1'
+          gh api "repos/$REPO/releases/tags/v0.6.0-test.29" | jq '{id,tag_name,target_commitish,draft,prerelease,assets:[.assets[]|{id,name,size,digest}]}' > test29.before.json
+          jq -e '.id==493536432 and .target_commitish=="92aca13bbea30a5cc0de966183dbe1933d880bb1" and .draft==false and .prerelease==true and ([.assets[].digest]|sort)==(["sha256:4f49c6ed11cf16ef6ef9a591da34eddd9d8d0d98a1cd5d0e2c1eb464c5c9d021","sha256:5123412f47e8e0b29a9919f8a9dff39d78c40acb105d8aed6ab2826af05b0205","sha256:308547824905259a2f6a082be808adc21fb9c5729b26545c515ecf85968944e0"]|sort)' test29.before.json
+          if gh api "repos/$REPO/git/ref/tags/v$V" >/dev/null 2>&1; then
+            echo "Tag déjà présent, aucun remplacement." >&2
+            exit 1
+          fi
+          if gh release view "v$V" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release déjà présente, aucune modification automatique." >&2
+            exit 1
+          fi
+          gh release create "v$V" --repo "$REPO" --draft --prerelease --latest=false --target "$TARGET" --title "Copilote Fenix $V (test)" --notes-file notes.md "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/test.yml
+          gh release view "v$V" --repo "$REPO" --json isDraft,isPrerelease,targetCommitish,assets > draft.json
+          jq -e --arg sha "$TARGET" '.isDraft and .isPrerelease and .targetCommitish==$sha and (.assets|length)==3' draft.json
+          mkdir upload-check
+          gh release download "v$V" --repo "$REPO" --dir upload-check
+          for f in "Copilote-Fenix-Setup-$V.exe" "Copilote-Fenix-Setup-$V.exe.blockmap" test.yml; do
+            cmp "dist/$f" "upload-check/$f"
+          done
+          gh release edit "v$V" --repo "$REPO" --draft=false --prerelease --latest=false
+          gh api "repos/$REPO/releases/tags/v$V" > release.json
+          jq -e --arg sha "$TARGET" --arg tag "v$V" '.draft==false and .prerelease==true and .target_commitish==$sha and .tag_name==$tag and (.assets|length)==3' release.json
+          gh api "repos/$REPO/git/ref/tags/v$V" > tag.json
+          jq -e --arg sha "$TARGET" '.object.type=="commit" and .object.sha==$sha' tag.json
+          jq -e '.assets|map({name,size,digest})|sort_by(.name)==([{"name":"Copilote-Fenix-Setup-0.6.0-test.30.exe","size":83933741,"digest":"sha256:16e85829a680379e85091c43e372f13abf5aec8c9e0c33f8d89653a2f614267e"},{"name":"Copilote-Fenix-Setup-0.6.0-test.30.exe.blockmap","size":88091,"digest":"sha256:f087ef962866a1a279aee73f0fdb0d000a2022e53d1d27aa88bae852a0015f3f"},{"name":"test.yml","size":380,"digest":"sha256:bbf2015a850e8991664f38476fa92411279725059d6a9d70f99f4683ad52aa17"}]|sort_by(.name))' release.json
+          mkdir published-check
+          gh release download "v$V" --repo "$REPO" --dir published-check
+          for f in "Copilote-Fenix-Setup-$V.exe" "Copilote-Fenix-Setup-$V.exe.blockmap" test.yml; do
+            cmp "dist/$f" "published-check/$f"
+          done
+          sha256sum published-check/*
+          test "$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)" = "$main_before"
+          gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s '[.[][]|select(.draft==false and .prerelease==false)|{id,tag_name,assets:[.assets[]|{id,name,size,digest}]}]|sort_by(.id)' > stable.after.json
+          cmp stable.before.json stable.after.json
+          test "$(gh api "repos/$REPO/git/ref/tags/v0.6.0-test.29" --jq .object.sha)" = '92aca13bbea30a5cc0de966183dbe1933d880bb1'
+          gh api "repos/$REPO/releases/tags/v0.6.0-test.29" | jq '{id,tag_name,target_commitish,draft,prerelease,assets:[.assets[]|{id,name,size,digest}]}' > test29.after.json
+          cmp test29.before.json test29.after.json
+          jq -r '.html_url, (.assets[]|[.name,.size,.digest]|@tsv)' release.json
+          echo "Publication Test exacte vérifiée ; main et stable inchangées."
