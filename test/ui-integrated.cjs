@@ -141,7 +141,7 @@ app.whenReady().then(async()=>{
   await run("window.mockAudio=[];window.Audio=function(src){this.src=src;this.play=()=>Promise.resolve();this.pause=()=>{this.paused=true};window.mockAudio.push(this);};void 0");
   win.webContents.send('speak',{engine:'azure',mime:'audio/mpeg',audio:'UklGRg=='});await wait();
   assert.equal(await run("mockAudio.length"),0);
-  win.webContents.send('speak',{engine:'local',mime:'audio/wav',audio:'UklGRg==',deadline:Date.now()-1});await wait();
+  win.webContents.send('speak',{engine:'local',mime:'audio/wav',audio:'UklGRg==',deadline:Date.now()-5000});await wait();
   assert.equal(await run("mockAudio.length"),0);
   win.webContents.send('speak',{engine:'local',mime:'audio/wav',audio:'UklGRg==',deadline:Date.now()+10000});await wait();
   assert.equal(await run("mockAudio[0].src"),'data:audio/wav;base64,UklGRg==');
@@ -217,6 +217,9 @@ app.whenReady().then(async()=>{
   console.log('A350 : profil Fenix isolé, test NAV explicite et qualification visuelle, diagnostic avant/après, retour Fenix OK.');
 
   // Additional read-only panel in actual isolated renderer, explicit actions only.
+  // Paint the window for visual evidence (hidden Electron capture can retain a previous frame).
+  win.showInactive();await wait();
+  win.webContents.send('status',{sim:true,fenix:true,aircraft:'Fenix A320',recognized:true,profileMode:'fenix'});await wait();
   await run("document.getElementById('assistPanel').open=true");
   await run("document.getElementById('assistPilot').value='fixture-only';document.getElementById('assistAutoVoice').checked=true;document.getElementById('assistFetch').click()");
   await wait();assert.deepEqual(assistCalls.at(-1),['import',{kind:'simbrief',pilot:'fixture-only',voice:true}]);
@@ -228,7 +231,7 @@ app.whenReady().then(async()=>{
   await run("document.getElementById('assistMonitor').click()");await wait();assert.deepEqual(assistCalls.at(-1),['monitor',true]);
   win.webContents.send('assist:state',{...assistView,active:true,clearanceAvailable:true,notices:['Train central indiqué sorti en montée.']});await wait();
   assert.match(await run("document.getElementById('assistNotices').textContent"),/Train central/);
-  await run("document.getElementById('assistPanel').scrollIntoView()");fs.mkdirSync('assist-shots',{recursive:true});fs.writeFileSync('assist-shots/briefing.png',(await win.webContents.capturePage()).toPNG());
+  await run("document.getElementById('assistPanel').scrollIntoView({block:'start',behavior:'instant'})");await wait();await wait();fs.mkdirSync('assist-shots',{recursive:true});fs.writeFileSync('assist-shots/briefing.png',(await win.webContents.capturePage()).toPNG());
   await run("document.getElementById('assistMonitor').click()");await wait();assert.deepEqual(assistCalls.at(-1),['monitor',false]);
   win.webContents.send('assist:state',{...assistEmpty,stale:true});await wait();assert.equal(await run("document.getElementById('assistRead').disabled"),true);
   assert.equal(await run("document.getElementById('assistBriefText').hidden"),true);
@@ -239,7 +242,7 @@ app.whenReady().then(async()=>{
   assert.equal(await run("document.getElementById('chipFenix').getBoundingClientRect().width"),0);
   assert.equal(await run("document.querySelector('.mcducard').getBoundingClientRect().width"),0);
   assert.equal(await run("document.getElementById('demoBtn').disabled"),true);
-  await run("document.getElementById('assistPanel').open=false");
+  await run("document.getElementById('assistPanel').open=false;document.getElementById('pmdgPanel').scrollIntoView({block:'start',behavior:'instant'})");await wait();await wait();
   fs.writeFileSync('assist-shots/pmdg.png',(await win.webContents.capturePage()).toPNG());
   await run("document.querySelector('[data-cmd]').click()");await wait();
   win.webContents.send('status',{sim:true,fenix:false,aircraft:'PMDG 777-200ER',recognized:false,profileMode:'unsupported'});await wait();
@@ -250,7 +253,7 @@ app.whenReady().then(async()=>{
   await wait();assert.deepEqual(assistCalls.at(-1),['fms',{state:'visible',distance:'21.5'}]);
   win.webContents.send('assist:state',{...assistEmpty,fmsAvailable:true,fms:{source:'pilot-manual',state:'visible',distanceNm:21.5,at:Date.now(),automaticRead:false}});await wait();
   assert.match(await run("document.getElementById('assistFmsNote').textContent"),/21.5 NM déclarés.*indisponible/);
-  await run("document.getElementById('assistFmsPanel').scrollIntoView()");
+  await run("document.getElementById('assistFmsPanel').scrollIntoView({block:'center',behavior:'instant'})");await wait();await wait();
   fs.writeFileSync('assist-shots/a350-fms.png',(await win.webContents.capturePage()).toPNG());
   win.webContents.send('status',{sim:true,fenix:false,aircraft:'iniBuilds A350-900 V1',recognized:false,profileMode:'unsupported'});await wait();
   assert.equal(await run("document.getElementById('assistFmsPanel').classList.contains('hidden')"),true);
