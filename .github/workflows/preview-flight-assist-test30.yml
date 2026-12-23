@@ -11,6 +11,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -19,8 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=92aca13bbea30a5cc0de966183dbe1933d880bb1
-          git fetch --no-tags --depth=1 origin "$BASE"
-          git merge-base --is-ancestor "$BASE" HEAD || test "$(git rev-parse HEAD^)" = "$BASE"
+          git merge-base --is-ancestor "$BASE" HEAD
           git ls-tree -r --name-only "$BASE" src/core src/profiles | while IFS= read -r file; do
             test "$(git rev-parse "$BASE:$file")" = "$(git rev-parse "HEAD:$file")"
             git cat-file blob "HEAD:$file" > "$file"

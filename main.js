@@ -151,7 +151,7 @@ function recognized(title) {return !is777Title(title)&&fenixTitle(title,profile.
 function refreshAssist(force=false){
   const allowed=!demo&&externalAtc===false&&(!fenixAllowed()||(copilot?.atc==='atclat'&&!copilot?.beyondDetected));
   assist.controller(allowed);
-  const v={...assist.view(),voiceState:assistVoiceState};const k=JSON.stringify(v);
+  const observation=assist.view();const v={...observation,fmsAvailable:observation.fmsAvailable&&!a350Actions.enabled&&!a350Manual.pending,voiceState:assistVoiceState};const k=JSON.stringify(v);
   if(force||k!==assistLast){assistLast=k;send('assist:state',v);}return v;
 }
 function assistVoiceSafe(plan){
@@ -169,7 +169,8 @@ async function assistBrief(){
     assistVoiceState='Lecture vocale non disponible : plan actuel, voix prête et contexte hors vol requis. Pour le Fenix, lire avant de connecter MSFS.';refreshAssist(true);return;
   }
   if(!assist.markSpoken())return;
-  const spoken=assist.view().briefing.en,epoch=speechEpoch,deadline=Date.now()+45000,generation=assistImportGeneration;
+  const b=assist.view().briefing;if(!b)return;
+  const spoken=b.en,epoch=speechEpoch,deadline=Date.now()+45000,generation=assistImportGeneration;
   assistVoiceState='Synthèse du briefing en cours…';refreshAssist(true);
   try{
     const result=await speechOutput.speak(spoken,sp);
@@ -293,7 +294,7 @@ function startDemo() {
   // A350/unknown connected aircraft never use the Fenix demonstration
   // controller; the existing demo remains available offline or in Fenix.
   if(sim.connected&&(status.profileMode.startsWith('a350')||status.profileMode==='pmdg-readonly'))return {ok:false,error:'Démonstration Fenix indisponible sur cet avion.'};
-  assist.observe(null,'demo');refreshAssist(true);
+  assistImportGeneration++;assist.observe(null,'demo');refreshAssist(true);
   stopDemo();a350Actions.reset();retireCopilot();fenix.stop();
   chartsLink.invalidate('Mode démonstration : aucun plan ATC réel comparé.');refreshCharts();
   demo=new DemoFlight();
@@ -476,7 +477,7 @@ app.whenReady().then(async () => {
     else{send('settings',copilotSafeSettings());applyVoiceKey();}
     return true;
   });
-  ipcMain.handle('flight:cancel', () => { if(!fenixAllowed())return false;assist.clear();refreshAssist(true);debrief?.finish('cancelled');chartsLink.invalidate();refreshCharts();return copilot.cancelFlight(); });
+  ipcMain.handle('flight:cancel', () => { if(!fenixAllowed())return false;assistImportGeneration++;assist.clear();refreshAssist(true);debrief?.finish('cancelled');chartsLink.invalidate();refreshCharts();return copilot.cancelFlight(); });
   ipcMain.handle('debrief:get',()=>debrief?.snapshot());
   ipcMain.handle('charts:status',()=>chartsLink.view());
   ipcMain.handle('charts:clear',()=>{chartsLink.clear(); refreshCharts(true); return {ok:true};});

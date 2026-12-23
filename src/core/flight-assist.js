@@ -94,7 +94,7 @@ function clearance(st,id){
     const c=st.descentClearance;
     // Indicated altitude cannot be compared to pressure flight levels. Do not
     // diagnose a descent at discretion, an approach, or a stale assignment.
-    if(!a.arr||!c||c.mode!=='immediate'||c.ft!==st.clearedFt||st.clearedLevel!==null||
+    if(!a.arr||a.arr.status!=='expected'||!c||c.mode!=='immediate'||c.ft!==st.clearedFt||st.clearedLevel!==null||
       !fresh(c.at,st.snapshot.observedAt,30*60*1000)||finite(c.ft,1000,10000)===null||
       finite(st.arrQnh,850,1100)===null)return null;
     return {kind:'descent',key:'descent:'+c.at+':'+c.ft,ft:c.ft};
