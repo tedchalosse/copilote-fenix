@@ -14,7 +14,7 @@ test('OFP v1 timestamp and v2 ISO date match ATC to the millisecond',()=>{
   const p1=parseOFP(ofp(),T),p2=parseOFP(ofp({params:{time_generated:'2026-12-23T23:00:00Z'}}),T);
   assert.equal(keyOf(p1),keyOf(p2));assert.equal(keyOf(p1),keyOf(id));
   assert.equal(p1.cruiseFt,35000);assert.equal(p1.departureRunway,'26R');
-  assert.match(briefing(p1).fr,/prévue 26R/);assert.match(briefing(p1).en,/Planning data only/);
+  assert.match(briefing(p1).fr,/prévue 26R/);assert.match(briefing(p1).en,/Planning data only/);assert(briefing(p1).chunks.length>1&&briefing(p1).chunks.every(c=>c.length<60));
   assert.throws(()=>parseOFP(ofp({params:{time_generated:''}}),T));
   assert.throws(()=>parseOFP(ofp(),T+12*3600*1000+1));
   assert.throws(()=>parseOFP(ofp(),T-1));

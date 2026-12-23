@@ -40,11 +40,19 @@ function briefing(p){
   const parts=['Vol '+p.callsign+' : '+p.origin+' → '+p.dest,'Avion prévu '+p.aircraft,
     p.departureRunway?'Piste départ prévue '+p.departureRunway:null,p.arrivalRunway?'Piste arrivée prévue '+p.arrivalRunway:null,
     p.cruiseFt?'Altitude initiale de croisière prévue '+p.cruiseFt+' ft':null,p.alternate?'Dégagement '+p.alternate:null].filter(Boolean);
-  return {fr:parts.join(' · ')+'. Données de planification uniquement ; à vérifier avec les instruments et l’ATC.',
-    en:['SimBrief, flight '+spokeCode(p.callsign),spokeCode(p.origin)+' to '+spokeCode(p.dest),
-    'planned aircraft '+spokeCode(p.aircraft),p.departureRunway?'departure runway '+spokeCode(p.departureRunway):null,
-    p.arrivalRunway?'arrival runway '+spokeCode(p.arrivalRunway):null,p.cruiseFt?'initial cruise '+p.cruiseFt+' feet':null,
-    p.alternate?'alternate '+spokeCode(p.alternate):null,'Planning data only, check ATC.'].filter(Boolean).join('. ')+'.'};
+  // Each local utterance is short enough for the existing 15-second
+  // Kokoro freshness budget. No change to its worker, engine or callouts.
+  const chunks=[
+    'SimBrief flight '+spokeCode(p.callsign)+'.',
+    spokeCode(p.origin)+' to '+spokeCode(p.dest)+'.',
+    'Planned aircraft '+spokeCode(p.aircraft)+'.',
+    p.departureRunway?'Departure runway '+spokeCode(p.departureRunway)+'.':null,
+    p.arrivalRunway?'Arrival runway '+spokeCode(p.arrivalRunway)+'.':null,
+    p.cruiseFt?'Initial cruise '+p.cruiseFt+' feet.':null,
+    p.alternate?'Alternate '+spokeCode(p.alternate)+'.':null,
+    'Planning data only, check ATC.'
+  ].filter(Boolean);
+  return {fr:parts.join(' · ')+'. Données de planification uniquement ; à vérifier avec les instruments et l’ATC.',en:chunks.join(' '),chunks};
 }
 function pilotParam(input){
   const v=clean(input);

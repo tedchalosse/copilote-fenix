@@ -27,7 +27,7 @@ const { A350ReadOnly, identifyA350 } = require('./src/core/a350-readonly');
 const {A350GroundActions,safe:groundSafe,fresh:groundFresh}=require('./src/core/a350-ground-actions');
 const {A350ManualDiagnostic}=require('./src/core/a350-manual-diagnostic');
 const { SpeechOutput, engineFor, voiceForLocal } = require('./src/core/speech-output');
-const {Assist,parseOFP,fetchOFP,identifyPMDG,is777Title,parked,sessionIdentity,matchesType,keyOf,MAX_BYTES}=require('./src/core/flight-assist');
+const {Assist,parseOFP,fetchOFP,identifyPMDG,is777Title,keyOf,MAX_BYTES}=require('./src/core/flight-assist');
 
 const MODEL_URL = 'https://ccoreilly.github.io/vosk-browser/models/vosk-model-small-en-us-0.15.tar.gz';
 
@@ -155,28 +155,37 @@ function refreshAssist(force=false){
   if(force||k!==assistLast){assistLast=k;send('assist:state',v);}return v;
 }
 function assistVoiceSafe(plan){
-  if(!plan||demo||!assist.validPlan()||keyOf(plan)!==keyOf(assist.validPlan()))return false;
-  if(!sim.connected)return externalAtc!==true&&!(atcLat.connected&&atcLat.state?.snapshot?.telemetryFresh===true);
-  // In a live Fenix session the established callout queue is reserved to the
-  // existing motor. Import before loading the simulator to hear the briefing.
-  const s=sim.genericState,mode=status.profileMode;
-  return !fenixAllowed()&&!!sessionIdentity(s,mode,Date.now())&&matchesType(plan,mode)&&parked(s)&&
-    !a350Actions.enabled&&!a350Manual.pending&&externalAtc===false&&(!atcLat.connected||atcLat.state?.phase==='gate'&&atcLat.state?.initialClearanceAudio?.status!== 'pending');
+  return !!plan&&!demo&&!sim.connected&&externalAtc!==true&&!(atcLat.connected&&atcLat.state?.snapshot?.telemetryFresh===true)&&
+    keyOf(plan)===keyOf(assist.validPlan());
+}
+function stopOfflineBrief(){
+  if(!sim.connected&&!demo){speechEpoch++;send('speech:reset',{});}
 }
 async function assistBrief(){
   const p=assist.validPlan(),sp={...(activeSettings().speech||{})};
   if(!assistVoiceSafe(p)||!assist.canSpeak()||!sp.enabled||!speechOutput?.ready(sp)){
-    assistVoiceState='Lecture vocale non disponible : plan actuel, voix prête et contexte hors vol requis. Pour le Fenix, lire avant de connecter MSFS.';refreshAssist(true);return;
+    assistVoiceState='Lecture vocale non disponible : plan actuel, voix prête et MSFS non connecté requis.';refreshAssist(true);return;
   }
   if(!assist.markSpoken())return;
   const b=assist.view().briefing;if(!b)return;
-  const spoken=b.en,epoch=speechEpoch,deadline=Date.now()+45000,generation=assistImportGeneration;
-  assistVoiceState='Synthèse du briefing en cours…';refreshAssist(true);
+  // The local worker deliberately expires a long synthesis after 15 seconds.
+  // Read compact sequential sections while MSFS is disconnected. Existing
+  // Fenix/A350 in-flight voice paths and their priority/deadlines are unchanged.
+  const chunks=engineFor(sp)==='local'?b.chunks:[b.en],epoch=speechEpoch,generation=assistImportGeneration;
+  let sent=0;
   try{
-    const result=await speechOutput.speak(spoken,sp);
-    if(generation!==assistImportGeneration)return;
-    assistVoiceState=assistVoiceSafe(p)&&sendSpeech(result,epoch,spoken,deadline)?'Briefing envoyé à la voix configurée.':'Lecture devenue indisponible ; aucun ancien briefing envoyé.';
-  }catch{if(generation!==assistImportGeneration)return;assistVoiceState='Synthèse indisponible ; briefing écrit conservé.';}
+    for(const text of chunks){
+      if(generation!==assistImportGeneration)return;
+      if(epoch!==speechEpoch||!assistVoiceSafe(p)){assistVoiceState='Lecture arrêtée : contexte changé.';refreshAssist(true);return;}
+      assistVoiceState='Lecture du briefing : '+(sent+1)+' / '+chunks.length;refreshAssist(true);
+      const deadline=Date.now()+25000;
+      const result=await speechOutput.speak(text,sp);
+      if(generation!==assistImportGeneration)return;
+      if(!assistVoiceSafe(p)||!sendSpeech(result,epoch,text,deadline)){assistVoiceState='Lecture devenue indisponible ; aucun ancien briefing envoyé.';refreshAssist(true);return;}
+      sent++;
+    }
+    assistVoiceState='Briefing envoyé à la voix configurée.';
+  }catch{if(generation!==assistImportGeneration)return;assistVoiceState='Synthèse '+(sent?'partielle':'indisponible')+' ; briefing écrit conservé.';}
   refreshAssist(true);
 }
 async function readOFPFile(file){
@@ -500,13 +509,13 @@ app.whenReady().then(async () => {
   });
   const trustedSpeechEvent=e=>!!win&&e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame;
   ipcMain.handle('assist:status',e=>trustedSpeechEvent(e)?refreshAssist():null);
-  ipcMain.handle('assist:clear',e=>{if(!trustedSpeechEvent(e))return {ok:false};assistImportGeneration++;assist.clear();assistVoiceState='';refreshAssist(true);return {ok:true};});
+  ipcMain.handle('assist:clear',e=>{if(!trustedSpeechEvent(e))return {ok:false};assistImportGeneration++;stopOfflineBrief();assist.clear();assistVoiceState='';refreshAssist(true);return {ok:true};});
   ipcMain.handle('assist:monitor', (e,enable)=>{if(!trustedSpeechEvent(e)||typeof enable!=='boolean'||demo)return {ok:false};refreshAssist();if(enable&&!assist.arm())return {ok:false};if(!enable)assist.disarm();refreshAssist(true);return {ok:true};});
   ipcMain.handle('assist:fms', (e,value)=>{if(!trustedSpeechEvent(e)||demo||a350Actions.enabled||a350Manual.pending)return {ok:false};const ok=assist.recordFms(value);refreshAssist(true);return {ok};});
   ipcMain.handle('assist:read', e=>{if(!trustedSpeechEvent(e))return {ok:false};void assistBrief();return {ok:true};});
   ipcMain.handle('assist:import',async(e,args)=>{
     if(!trustedSpeechEvent(e)||demo||assistImportBusy||!args||!['simbrief','file'].includes(args.kind))return {ok:false,error:'Import non disponible.'};
-    const generation=++assistImportGeneration;assistImportBusy=true;
+    stopOfflineBrief();const generation=++assistImportGeneration;assistImportBusy=true;
     try{
       let p;
       if(args.kind==='file'){

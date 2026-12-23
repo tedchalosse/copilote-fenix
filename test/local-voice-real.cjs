@@ -32,12 +32,15 @@ const {SpeechOutput}=require('../src/core/speech-output');
     // Test.30: genuine spoken briefing, after network is blocked, using the
     // same text generator and configured local router as the app.
     const {parseOFP,briefing}=require('../src/core/flight-assist');
-    const p=parseOFP({params:{time_generated:String(Math.floor(Date.now()/1000)-1)},origin:{icao_code:'LFPG',plan_rwy:'26R'},destination:{icao_code:'LFMN',plan_rwy:'04L'},aircraft:{icaocode:'A320'},atc:{callsign:'LAT123'},general:{initial_altitude:35000}});
-    const b=await router.speak(briefing(p).en,{engine:'local',localVoice:'bm_george'});
-    assert.equal(b.mime,'audio/wav');assert.equal(b.engine,'local');
-    const info=assertWave(b.buf);assert(info.seconds>3&&info.peak>50);
-    await fsp.writeFile(path.join(out,'simbrief-fixture-george.wav'),b.buf);
-    console.log('Briefing SimBrief fixture offline',info);
+    const p=parseOFP({params:{time_generated:String(Math.floor(Date.now()/1000)-1)},origin:{icao_code:'LFPG',plan_rwy:'26R'},destination:{icao_code:'LFMN',plan_rwy:'04L'},alternate:{icao_code:'LFML'},aircraft:{icaocode:'A320'},atc:{callsign:'LAT123'},general:{initial_altitude:35000}});
+    const parts=briefing(p).chunks;assert(parts.length>1);
+    for(const [index,text] of parts.entries()){
+      const b=await router.speak(text,{engine:'local',localVoice:'bm_george'});
+      assert.equal(b.mime,'audio/wav');assert.equal(b.engine,'local');
+      const info=assertWave(b.buf);assert(info.seconds>0.5&&info.peak>50);
+      await fsp.writeFile(path.join(out,'simbrief-fixture-george-'+(index+1)+'.wav'),b.buf);
+      console.log('Briefing SimBrief fixture offline',index+1,info);
+    }
     // Changing even the token data must fail closed before audio is generated.
     await fsp.appendFile(path.join(local.pack,MODEL.root,'tokens.txt'),'\n');
     await assert.rejects(local.speak('Rotate','bm_george'),/Intégrité/);

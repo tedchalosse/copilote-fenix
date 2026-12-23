@@ -67,11 +67,11 @@
       <div class="assist-content">
         <p class="hint">Simulation uniquement. Le plan est une référence de préparation, jamais une clairance. Import explicite, aucun accès SimBrief en arrière-plan.</p>
         <div class="assist-row"><label for="assistPilot">Alias ou identifiant SimBrief</label><input id="assistPilot" type="text" maxlength="80" autocomplete="off" placeholder="Alias / ID du pilote"><button id="assistFetch" type="button" class="btn primary">Importer le dernier OFP</button><button id="assistFile" type="button" class="btn">Importer un JSON hors ligne</button></div>
-        <label class="assist-opt"><input type="checkbox" id="assistAutoVoice"> Lire automatiquement à l’import (voix déjà configurée, hors vol)</label>
+        <label class="assist-opt"><input type="checkbox" id="assistAutoVoice"> Lire automatiquement à l’import (voix déjà configurée, avant connexion MSFS)</label>
         <p id="assistPlan" class="hint" aria-live="polite">Aucun OFP importé.</p>
         <p id="assistBriefText" class="assist-result" hidden></p>
         <div class="assist-row"><button id="assistRead" type="button" class="btn" disabled>Lire le briefing</button><button id="assistClear" type="button" class="btn" disabled>Retirer le plan</button></div>
-        <p class="hint" id="assistVoiceState" aria-live="polite">Voix sur demande. Pour un Fenix, lire le briefing avant de connecter MSFS.</p>
+        <p class="hint" id="assistVoiceState" aria-live="polite">Voix sur demande. Lire le briefing avant de connecter MSFS.</p>
         <h3>Surveillance consultative</h3>
         <p class="hint">Le même OFP, sa date et la rotation ATC LAT doivent correspondre. Ne l’active que si tu utilises LAT ATC seul et que tu confirmes piloter ce vol. Rappels visuels, aucune demande ATC ni commande avion.</p>
         <button id="assistMonitor" type="button" class="btn" disabled>Confirmer le vol et activer</button>

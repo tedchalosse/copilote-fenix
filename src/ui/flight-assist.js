@@ -12,7 +12,7 @@ function render(v){
   $('assistBriefText').hidden=!p;$('assistBriefText').textContent=p?v.briefing?.fr||'':'';
   $('assistFetch').disabled=busy||mode==='demo';$('assistFile').disabled=busy||mode==='demo';
   $('assistRead').disabled=!p||v?.voiceEligible===false||busy||mode==='demo';$('assistClear').disabled=(!p&&!v?.stale&&!busy);
-  $('assistVoiceState').textContent=v?.voiceState||'Voix sur demande. Pour un Fenix, lire le briefing avant de connecter MSFS.';
+  $('assistVoiceState').textContent=v?.voiceState||'Voix sur demande. Lire le briefing avant de connecter MSFS.';
   $('assistMonitor').disabled=!v?.eligible&&!v?.active;
   $('assistMonitor').textContent=v?.active?'Désactiver la surveillance':'Confirmer le vol et activer';
   $('assistMonitorState').textContent=v?.active?(v.clearanceAvailable?'Surveillance active · indication de clairance compatible, aucune commande.':'Surveillance active · aucune clairance exploitable actuellement.'):(v?.eligible?'OFP concordant. Confirme ce vol et l’usage exclusif de LAT ATC.':'Désactivée : attends un même OFP actuel, un avion pris en charge et LAT ATC seul, données fraîches.');
