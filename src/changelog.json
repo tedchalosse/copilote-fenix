@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.6.0-test.30",
+    "date": "2026-12-24",
+    "added": [
+      "Briefing SimBrief : import explicite du dernier OFP ou JSON local, données datées, lecture facultative avec la voix déjà configurée hors vol.",
+      "Surveillance visuelle séparée, activée pour un même OFP horodaté et une rotation LAT ATC confirmée ; contrôle prudent des indications génériques, aucun ordre ATC ni commande avion.",
+      "PMDG 777-300ER : profil indépendant d’observation SimConnect, identification du modèle et du constructeur requise, aucun accès FMS/MCP/EICAS propriétaire.",
+      "A350-900 V2 : relevé FMS/TOD déclaré manuellement au parking, exporté comme observation pilote, sans nouvelle commande ni lecture automatique."
+    ],
+    "fixed": [],
+    "removed": []
+  },
+  {
     "version": "0.6.0-test.29",
     "date": "2026-12-22",
     "added": [],

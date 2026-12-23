@@ -1,0 +1,22 @@
+{
+  "id": "pmdg-777-300er-readonly",
+  "name": "PMDG 777-300ER (MSFS 2024)",
+  "identity": "TITLE contient PMDG et 777-300ER / B77W sans variante concurrente ; trame fraîche requise",
+  "mode": "generic-observational",
+  "controls": {},
+  "sdk": {
+    "verified": false,
+    "source": "https://pmdg.com/pmdg-777-300er-for-msfs-2020-2024/"
+  },
+  "fms": {
+    "available": false
+  },
+  "telemetry": [
+    "ias",
+    "gs",
+    "alt",
+    "vs",
+    "onGround",
+    "gearPos"
+  ]
+}

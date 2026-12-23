@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="debrief.css">
 <link rel="stylesheet" href="charts-link.css">
+<link rel="stylesheet" href="flight-assist.css">
 </head>
 <body class="profile-neutral">
 <header class="top">
@@ -57,8 +58,32 @@
       <div class="welcome-aircraft">
         <article class="welcome-profile"><span class="tag ok">Profil complet</span><h3>Fenix A320</h3><p>Gestes, annonces, checklists, MCDU et coordination ATC déjà intégrés.</p></article>
         <article class="welcome-profile"><span class="tag">Expérimental</span><h3>iniBuilds A350-900 V2</h3><p>Indications et annonces consultatives, relevé manuel et test NAV au parking après activation et confirmation. Pas de gestes automatiques en vol.</p></article>
+        <article class="welcome-profile"><span class="tag">Lecture seule</span><h3>PMDG 777-300ER</h3><p>Indications SimConnect génériques. FMS, MCP et systèmes propriétaires non validés ; aucune commande.</p></article>
       </div>
       <p class="hint">Les profils sont indépendants. Le vol de démonstration utilise exclusivement un Fenix A320 simulé.</p>
+    </section>
+    <details class="card assist-card" id="assistPanel">
+      <summary><span class="label">BRIEFING SIMBRIEF · SURVEILLANCE LAT</span><span id="assistTag" class="tag">À préparer</span></summary>
+      <div class="assist-content">
+        <p class="hint">Simulation uniquement. Le plan est une référence de préparation, jamais une clairance. Import explicite, aucun accès SimBrief en arrière-plan.</p>
+        <div class="assist-row"><label for="assistPilot">Alias ou identifiant SimBrief</label><input id="assistPilot" type="text" maxlength="80" autocomplete="off" placeholder="Alias / ID du pilote"><button id="assistFetch" type="button" class="btn primary">Importer le dernier OFP</button><button id="assistFile" type="button" class="btn">Importer un JSON hors ligne</button></div>
+        <label class="assist-opt"><input type="checkbox" id="assistAutoVoice"> Lire automatiquement à l’import (voix déjà configurée, hors vol)</label>
+        <p id="assistPlan" class="hint" aria-live="polite">Aucun OFP importé.</p>
+        <p id="assistBriefText" class="assist-result" hidden></p>
+        <div class="assist-row"><button id="assistRead" type="button" class="btn" disabled>Lire le briefing</button><button id="assistClear" type="button" class="btn" disabled>Retirer le plan</button></div>
+        <p class="hint" id="assistVoiceState" aria-live="polite">Voix sur demande. Pour un Fenix, lire le briefing avant de connecter MSFS.</p>
+        <h3>Surveillance consultative</h3>
+        <p class="hint">Le même OFP, sa date et la rotation ATC LAT doivent correspondre. Ne l’active que si tu utilises LAT ATC seul et que tu confirmes piloter ce vol. Rappels visuels, aucune demande ATC ni commande avion.</p>
+        <button id="assistMonitor" type="button" class="btn" disabled>Confirmer le vol et activer</button>
+        <p class="hint" id="assistMonitorState" aria-live="polite">Surveillance désactivée.</p>
+        <ul class="a350-observations" id="assistNotices" aria-live="polite"></ul>
+      </div>
+    </details>
+    <section class="card assist-card hidden" id="pmdgPanel" aria-label="PMDG 777 lecture seule">
+      <div class="cardhead"><span class="label">PMDG 777-300ER · LECTURE SEULE</span><span class="tag">Expérimental</span></div>
+      <p class="hint" id="pmdgIdentity">En attente d’identité et de trame fraîche.</p>
+      <div class="a350-telemetry" id="pmdgTelemetry"></div>
+      <p class="hint">Indications génériques MSFS, non qualifiées par PMDG. Aucun accès FMS/MCP/EICAS vérifié, aucune écriture ni commande. Utilise les instruments et checklists de l’avion.</p>
     </section>
     <div class="card phasebar" data-fenix-only>
       <div class="phasehead">
@@ -125,6 +150,15 @@
             <p class="hint" id="a350ManualState" role="status">Choisis une commande puis capture avant/après.</p>
             <p class="hint">Le diagnostic exporte les différences d'indications génériques et les noms d'InputEvents disponibles localement. Pas de mapping automatique ni d'envoi Internet.</p>
           </div>
+          <details class="assist-fms hidden" id="assistFmsPanel">
+            <summary><strong>Diagnostic FMS/TOD · relevé manuel</strong></summary>
+            <p class="hint">A350 V2 : aucune interface de lecture du TOD confirmée. Au parking, vérifie visuellement si le TOD est affiché dans le FMS. Ce relevé est uniquement déclaré par toi, non mesuré, et n’est jamais utilisé pour commander la descente. Il sera ajouté à l’export diagnostic A350.</p>
+            <div class="assist-row"><label for="assistFmsState">Indication cockpit</label>
+              <select id="assistFmsState"><option value="unavailable">TOD non disponible / non observé</option><option value="visible">TOD visible manuellement</option></select>
+              <label for="assistFmsDistance">Distance affichée (NM, facultatif)</label><input type="number" step="0.1" min="0" max="10000" id="assistFmsDistance" disabled>
+              <button type="button" class="btn" id="assistFmsSave" disabled>Enregistrer le relevé</button></div>
+            <p class="hint" id="assistFmsNote" aria-live="polite">Lecture automatique : indisponible.</p>
+          </details>
           <div id="a350Telemetry" class="a350-telemetry" aria-live="polite"></div>
           <h3 id="a350Phase">Phase inconnue</h3>
           <ul id="a350Observations" class="a350-observations"></ul>
@@ -340,5 +374,6 @@
 <script src="debrief.js"></script>
 <script src="app.js"></script>
 <script src="charts-link.js"></script>
+<script src="flight-assist.js"></script>
 </body>
 </html>

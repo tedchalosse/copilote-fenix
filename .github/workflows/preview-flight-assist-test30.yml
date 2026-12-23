@@ -1,0 +1,104 @@
+# Validation privée Windows, aucune publication.
+name: Vérifier Copilote Test.30
+on:
+  push:
+    branches: ['preview-flight-assist-0.6.0-test.30']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/preview-flight-assist-0.6.0-test.30'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vérifier le moteur et tous les profils existants octet par octet
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=92aca13bbea30a5cc0de966183dbe1933d880bb1
+          git fetch --no-tags --depth=1 origin "$BASE"
+          git merge-base --is-ancestor "$BASE" HEAD || test "$(git rev-parse HEAD^)" = "$BASE"
+          git ls-tree -r --name-only "$BASE" src/core src/profiles | while IFS= read -r file; do
+            test "$(git rev-parse "$BASE:$file")" = "$(git rev-parse "HEAD:$file")"
+            git cat-file blob "HEAD:$file" > "$file"
+            sha256sum "$file"
+          done
+          echo "4e3ca0e2a612a3003ede528e1b7a40e4986d12d61409696615752362b4edf094  src/profiles/fenix-a320.json" | sha256sum -c -
+          test "$(node -p "require('./package.json').version")" = "0.6.0-test.30"
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Tests de régression et modules consultatifs
+        run: npm test
+      - name: Vérifier l’interface dans Electron
+        timeout-minutes: 3
+        run: npx --no-install electron test/ui-integrated.cjs
+      - name: Ranger les captures locales de test
+        uses: actions/upload-artifact@v4
+        with:
+          name: Copilote-assist-shots-test30
+          path: assist-shots/*.png
+          retention-days: 7
+          if-no-files-found: error
+      - name: Démarrer l'application Windows sans simulateur et afficher l'accueil
+        timeout-minutes: 2
+        shell: bash
+        env:
+          COPILOTE_SHOT: smoke-accueil.png
+          COPILOTE_SHOT_WAIT: 900
+        run: |
+          npx --no-install electron .
+          node -e "const fs=require('node:fs');const a=fs.readFileSync('smoke-accueil.png');if(a.length<10000||a.subarray(1,4).toString()!=='PNG')process.exit(1);fs.unlinkSync('smoke-accueil.png');"
+      - name: Démarrer l'application Windows et ouvrir la démo Fenix sans simulateur
+        timeout-minutes: 2
+        shell: bash
+        env:
+          COPILOTE_SHOT: smoke-fenix.png
+          COPILOTE_SHOT_WAIT: 9000
+        run: |
+          npx --no-install electron .
+          node -e "const fs=require('node:fs');const a=fs.readFileSync('smoke-fenix.png');if(a.length<10000||a.subarray(1,4).toString()!=='PNG')process.exit(1);fs.unlinkSync('smoke-fenix.png');"
+      - name: Générer et vérifier des annonces et un briefing Kokoro réels hors ligne
+        timeout-minutes: 10
+        run: node test/local-voice-real.cjs
+      - name: Ranger les échantillons vocaux
+        uses: actions/upload-artifact@v4
+        with:
+          name: Copilote-Kokoro-samples-test30
+          path: voice-samples/*.wav
+          retention-days: 7
+      - name: Fabriquer l'installateur sans publication
+        run: npm run dist
+      - name: Vérifier installateur et manifeste Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          node <<'NODE'
+          const fs=require('node:fs'), crypto=require('node:crypto'), assert=require('node:assert/strict');
+          const file='Copilote-Fenix-Setup-0.6.0-test.30.exe';
+          const exe=fs.readFileSync('dist/'+file);
+          assert.equal(exe.subarray(0,2).toString(),'MZ');
+          const manifest=fs.readFileSync('dist/test.yml','utf8').replace(/\r/g,'').split('\n').map(l=>l.trim());
+          const hash=crypto.createHash('sha512').update(exe).digest('base64');
+          for(const line of ['version: 0.6.0-test.30','path: '+file,'- url: '+file,'sha512: '+hash,'size: '+exe.length])
+            assert.ok(manifest.includes(line),'Entrée manquante : '+line);
+          const map=JSON.parse(require('node:zlib').gunzipSync(fs.readFileSync('dist/'+file+'.blockmap')));
+          assert.equal(map.version,'2');
+          assert.equal(map.files[0].sizes.reduce((sum,n)=>sum+n,0),exe.length);
+          for(const path of [file,file+'.blockmap','test.yml']){
+            const b=fs.readFileSync('dist/'+path);console.log(path,b.length,crypto.createHash('sha256').update(b).digest('hex'));
+          }
+          NODE
+      - name: Ranger l'installateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: Copilote-flight-assist-0.6.0-test.30
+          path: |
+            dist/Copilote-Fenix-Setup-*.exe
+            dist/Copilote-Fenix-Setup-*.exe.blockmap
+            dist/test.yml
+          retention-days: 30
+          if-no-files-found: error

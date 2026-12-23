@@ -1,13 +1,19 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
-const channels = ['status', 'bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'checklists', 'settings', 'atc', 'voice:progress', 'voice:ptt', 'speak', 'speech:status', 'update', 'approach-monitor','charts:state','a350:state','a350:actions','a350:manual','speech:reset'];
+const channels = ['status', 'bubble', 'phase', 'pending', 'view', 'mcdu', 'checklist', 'checklists', 'settings', 'atc', 'voice:progress', 'voice:ptt', 'speak', 'speech:status', 'update', 'approach-monitor','charts:state','a350:state','a350:actions','a350:manual','speech:reset','assist:state'];
 
 contextBridge.exposeInMainWorld('copilote', {
   on(channel, fn) {
     if (!channels.includes(channel)) return;
     ipcRenderer.on(channel, (_e, payload) => fn(payload));
   },
+  assistStatus:()=>ipcRenderer.invoke('assist:status'),
+  assistImport:args=>ipcRenderer.invoke('assist:import',args),
+  assistClear:()=>ipcRenderer.invoke('assist:clear'),
+  assistMonitor:enable=>ipcRenderer.invoke('assist:monitor',enable),
+  assistRead:()=>ipcRenderer.invoke('assist:read'),
+  assistFms:value=>ipcRenderer.invoke('assist:fms',value),
   cmd: (c) => ipcRenderer.invoke('cmd', c),
   confirmA350:()=>ipcRenderer.invoke('a350:confirmV2'),
   exportA350:()=>ipcRenderer.invoke('a350:diagnostic'),

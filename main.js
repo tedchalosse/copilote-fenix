@@ -27,6 +27,7 @@ const { A350ReadOnly, identifyA350 } = require('./src/core/a350-readonly');
 const {A350GroundActions,safe:groundSafe,fresh:groundFresh}=require('./src/core/a350-ground-actions');
 const {A350ManualDiagnostic}=require('./src/core/a350-manual-diagnostic');
 const { SpeechOutput, engineFor, voiceForLocal } = require('./src/core/speech-output');
+const {Assist,parseOFP,fetchOFP,identifyPMDG,is777Title,parked,sessionIdentity,matchesType,keyOf,MAX_BYTES}=require('./src/core/flight-assist');
 
 const MODEL_URL = 'https://ccoreilly.github.io/vosk-browser/models/vosk-model-small-en-us-0.15.tar.gz';
 
@@ -87,6 +88,8 @@ let a350ActionLast='';
 const a350Actions=new A350GroundActions(sim,{onChange:r=>{const key=JSON.stringify(r);if(key!==a350ActionLast){a350ActionLast=key;send('a350:actions',r);}}});
 const a350Manual=new A350ManualDiagnostic(sim,{onChange:r=>send('a350:manual',r)});
 const atcLat = new AtcLat(log);
+const assist=new Assist();
+let assistLast='',assistImportGeneration=0,assistImportBusy=false,assistVoiceState='',externalAtc=null;
 let voice = null, localVoice = null, speechOutput = null;
 let speechChain = Promise.resolve(), speechEpoch = 0, speechSignature = '';
 function warmLocalVoice(){
@@ -143,7 +146,44 @@ function setStatus(patch) {
   send('status', status);
 }
 
-function recognized(title) {return fenixTitle(title,profile.match);}
+function recognized(title) {return !is777Title(title)&&fenixTitle(title,profile.match);}
+// Advisory-only status; never passed to the flight engine, transport or ATC command APIs.
+function refreshAssist(force=false){
+  const allowed=!demo&&externalAtc===false&&(!fenixAllowed()||(copilot?.atc==='atclat'&&!copilot?.beyondDetected));
+  assist.controller(allowed);
+  const v={...assist.view(),voiceState:assistVoiceState};const k=JSON.stringify(v);
+  if(force||k!==assistLast){assistLast=k;send('assist:state',v);}return v;
+}
+function assistVoiceSafe(plan){
+  if(!plan||demo||!assist.validPlan()||keyOf(plan)!==keyOf(assist.validPlan()))return false;
+  if(!sim.connected)return externalAtc!==true&&!(atcLat.connected&&atcLat.state?.snapshot?.telemetryFresh===true);
+  // In a live Fenix session the established callout queue is reserved to the
+  // existing motor. Import before loading the simulator to hear the briefing.
+  const s=sim.genericState,mode=status.profileMode;
+  return !fenixAllowed()&&!!sessionIdentity(s,mode,Date.now())&&matchesType(plan,mode)&&parked(s)&&
+    !a350Actions.enabled&&!a350Manual.pending&&externalAtc===false&&(!atcLat.connected||atcLat.state?.phase==='gate'&&atcLat.state?.initialClearanceAudio?.status!== 'pending');
+}
+async function assistBrief(){
+  const p=assist.validPlan(),sp={...(activeSettings().speech||{})};
+  if(!assistVoiceSafe(p)||!assist.canSpeak()||!sp.enabled||!speechOutput?.ready(sp)){
+    assistVoiceState='Lecture vocale non disponible : plan actuel, voix prête et contexte hors vol requis. Pour le Fenix, lire avant de connecter MSFS.';refreshAssist(true);return;
+  }
+  if(!assist.markSpoken())return;
+  const spoken=assist.view().briefing.en,epoch=speechEpoch,deadline=Date.now()+45000,generation=assistImportGeneration;
+  assistVoiceState='Synthèse du briefing en cours…';refreshAssist(true);
+  try{
+    const result=await speechOutput.speak(spoken,sp);
+    if(generation!==assistImportGeneration)return;
+    assistVoiceState=assistVoiceSafe(p)&&sendSpeech(result,epoch,spoken,deadline)?'Briefing envoyé à la voix configurée.':'Lecture devenue indisponible ; aucun ancien briefing envoyé.';
+  }catch{if(generation!==assistImportGeneration)return;assistVoiceState='Synthèse indisponible ; briefing écrit conservé.';}
+  refreshAssist(true);
+}
+async function readOFPFile(file){
+  const h=await fs.promises.open(file,'r');try{const st=await h.stat();if(!st.isFile()||st.size<2||st.size>MAX_BYTES)throw Error('Fichier invalide.');
+    const b=Buffer.alloc(st.size+1);let n=0;while(n<b.length){const r=await h.read(b,n,b.length-n,n);if(!r.bytesRead)break;n+=r.bytesRead;}
+    const after=await h.stat();if(n!==st.size||after.size!==st.size||after.mtimeMs!==st.mtimeMs)throw Error('Fichier modifié.');return parseOFP(b.subarray(0,n).toString('utf8'));
+  }finally{await h.close();}
+}
 
 // Real Fenix engines are session-scoped, not reused across aircraft switches.
 function buildCopilot(settings,token=null){
@@ -181,6 +221,7 @@ function retireCopilot(reason='interrupted'){
 }
 function currentIdentityMode(info){
   if(!info?.title)return 'unknown';
+  if(identifyPMDG(info.title,info.titleAt,Date.now()))return 'pmdg-readonly';
   if(recognized(info.title))return 'fenix';
   const identified=identifyA350(info.title,{titleAt:info.titleAt,manualConfirmedTitle,now:Date.now()});
   return identified.status==='confirmed-v2'?'a350-confirmed':identified.status==='candidate'?'a350-candidate':'unsupported';
@@ -189,6 +230,7 @@ function adoptIdentity(info){
   if(identity?.epoch===info?.epoch&&identity?.title===info?.title&&status.profileMode!=='demo')return;
   identity=info;
   if(demo)return;
+  assist.observe(null,'unknown');refreshAssist(true);
   // Every new identity/epoch revokes the old transport permanently.
   manualConfirmedTitle=null;a350.reset();a350Report=null;a350Actions.reset('Identité changée : commandes désactivées.');a350Manual.reset();
   retireCopilot();
@@ -205,7 +247,7 @@ function adoptIdentity(info){
   send('a350:state',null);send('settings',copilotSafeSettings());registerShortcut();applyVoiceKey();
 }
 function observeAdvisory(s){
-  if(demo||status.profileMode==='fenix')return;
+  if(demo||status.profileMode==='fenix'||status.profileMode==='pmdg-readonly')return;
   a350Report=a350.update(s,{now:Date.now(),manualConfirmedTitle,paused:!!s.paused,connected:sim.connected});
   const found=a350Report.identity;
   const mode=found?.confirmed?'a350-confirmed':found?.status==='candidate'?'a350-candidate':(s.title?'unsupported':'unknown');
@@ -222,10 +264,11 @@ function wireCopilot() {
   a350Prefs=readOnlyPrefs(copilot.settings,saved);
   sim.setLvars([...profile.watch, ...Object.values(GSX_VARS)]);
   sim.on('identity',adoptIdentity);
-  sim.on('genericState',s=>{if(identity&&identity.epoch===s.epoch&&identity.title===s.title)identity={...identity,titleAt:s.titleAt};observeAdvisory(s);});
+  sim.on('genericState',s=>{if(identity&&identity.epoch===s.epoch&&identity.title===s.title)identity={...identity,titleAt:s.titleAt};observeAdvisory(s);if(!demo){assist.observe(s,status.profileMode);refreshAssist();}});
   sim.on('connection',v=>{
     log('Simulateur '+(v?'connecté':'déconnecté'));setStatus({sim:v});
     if(!v&&!demo&&status.profileMode!=='unknown')adoptIdentity({title:'',titleAt:0,epoch:null,reason:'déconnecté'});
+    if(!v){assist.observe(null,'unknown');refreshAssist(true);}
   });
   sim.on('state',s=>{
     if(demo||!fenixAllowed()||!recognized(s.title))return;
@@ -241,12 +284,16 @@ function wireCopilot() {
   fenix.on('screen',(side,xml)=>{if(!demo&&fenixAllowed())copilot.onMcduScreen(side,xml);});
   atcLat.on('state',st=>{if(!demo&&fenixAllowed()){copilot.setAtcLat(st,atcLat);if(copilot.atc==='atclat'||copilot.settings.atcMode==='auto')chartsLink.updateATC(st);else chartsLink.updateATC(null);refreshCharts();}});
   atcLat.on('connection',v=>{if(!v&&fenixAllowed()){copilot.setAtcLat(null,atcLat);chartsLink.updateATC(null);refreshCharts();}});
+  // Reuse the existing local polling connection. Neither advisory module initiates a request to ATC.
+  atcLat.on('state',st=>{assist.observeATC(st);refreshAssist();});atcLat.on('connection',v=>{if(!v){assist.observeATC(null);refreshAssist(true);}});
+  setInterval(()=>refreshAssist(),1000).unref();
   setInterval(()=>refreshCharts(),1000).unref();setInterval(()=>a350Actions.tick(),250).unref();sim.start();atcLat.start();
 }
 function startDemo() {
   // A350/unknown connected aircraft never use the Fenix demonstration
   // controller; the existing demo remains available offline or in Fenix.
-  if(sim.connected&&status.profileMode.startsWith('a350'))return {ok:false,error:'Démonstration Fenix indisponible sur cet avion.'};
+  if(sim.connected&&(status.profileMode.startsWith('a350')||status.profileMode==='pmdg-readonly'))return {ok:false,error:'Démonstration Fenix indisponible sur cet avion.'};
+  assist.observe(null,'demo');refreshAssist(true);
   stopDemo();a350Actions.reset();retireCopilot();fenix.stop();
   chartsLink.invalidate('Mode démonstration : aucun plan ATC réel comparé.');refreshCharts();
   demo=new DemoFlight();
@@ -271,8 +318,10 @@ function stopDemo(){
 function detectBeyond() {
   if (process.platform !== 'win32') return;
   exec('tasklist /FO CSV /NH', { windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, out) => {
-    if (err) return;
+    if (err){externalAtc=null;refreshAssist();return;}
+    externalAtc=/beyond\s?atc/i.test(out);
     if(fenixAllowed())copilot.setBeyondDetected(/beyond\s?atc/i.test(out));
+    refreshAssist();
   });
 }
 
@@ -345,7 +394,7 @@ function createWindow() {
     send('a350:state',a350Report);send('a350:actions',a350Actions.snapshot());send('a350:manual',a350Manual.snapshot());
     send('checklists', CHECKLISTS.map((c) => ({ id: c.id, name: c.name, count: c.items.length })));
     send('atc', { mode: copilot.atc, detected: copilot.beyondDetected, atcLat: !!copilot.atcLat });
-    refreshCharts(true);
+    refreshCharts(true);refreshAssist(true);
   });
   if (process.env.COPILOTE_SHOT) {
     // Outil de vérification : lance la démo puis enregistre une capture de la fenêtre.
@@ -427,7 +476,7 @@ app.whenReady().then(async () => {
     else{send('settings',copilotSafeSettings());applyVoiceKey();}
     return true;
   });
-  ipcMain.handle('flight:cancel', () => { if(!fenixAllowed())return false;debrief?.finish('cancelled');chartsLink.invalidate();refreshCharts();return copilot.cancelFlight(); });
+  ipcMain.handle('flight:cancel', () => { if(!fenixAllowed())return false;assist.clear();refreshAssist(true);debrief?.finish('cancelled');chartsLink.invalidate();refreshCharts();return copilot.cancelFlight(); });
   ipcMain.handle('debrief:get',()=>debrief?.snapshot());
   ipcMain.handle('charts:status',()=>chartsLink.view());
   ipcMain.handle('charts:clear',()=>{chartsLink.clear(); refreshCharts(true); return {ok:true};});
@@ -449,6 +498,25 @@ app.whenReady().then(async () => {
     return openGuidePage(page, url => shell.openExternal(url));
   });
   const trustedSpeechEvent=e=>!!win&&e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame;
+  ipcMain.handle('assist:status',e=>trustedSpeechEvent(e)?refreshAssist():null);
+  ipcMain.handle('assist:clear',e=>{if(!trustedSpeechEvent(e))return {ok:false};assistImportGeneration++;assist.clear();assistVoiceState='';refreshAssist(true);return {ok:true};});
+  ipcMain.handle('assist:monitor', (e,enable)=>{if(!trustedSpeechEvent(e)||typeof enable!=='boolean'||demo)return {ok:false};refreshAssist();if(enable&&!assist.arm())return {ok:false};if(!enable)assist.disarm();refreshAssist(true);return {ok:true};});
+  ipcMain.handle('assist:fms', (e,value)=>{if(!trustedSpeechEvent(e)||demo||a350Actions.enabled||a350Manual.pending)return {ok:false};const ok=assist.recordFms(value);refreshAssist(true);return {ok};});
+  ipcMain.handle('assist:read', e=>{if(!trustedSpeechEvent(e))return {ok:false};void assistBrief();return {ok:true};});
+  ipcMain.handle('assist:import',async(e,args)=>{
+    if(!trustedSpeechEvent(e)||demo||assistImportBusy||!args||!['simbrief','file'].includes(args.kind))return {ok:false,error:'Import non disponible.'};
+    const generation=++assistImportGeneration;assistImportBusy=true;
+    try{
+      let p;
+      if(args.kind==='file'){
+        const r=await dialog.showOpenDialog(win,{title:'OFP JSON de SimBrief',filters:[{name:'JSON SimBrief',extensions:['json']}],properties:['openFile']});
+        if(r.canceled||!r.filePaths?.[0])return {ok:false,canceled:true};p=await readOFPFile(r.filePaths[0]);
+      }else p=await fetchOFP(args.pilot);
+      if(generation!==assistImportGeneration||demo)return {ok:false,canceled:true};
+      assist.load(p);assistVoiceState='';refreshAssist(true);if(args.voice===true)void assistBrief();return {ok:true};
+    }catch{return {ok:false,error:'OFP indisponible, illisible ou périmé. Vérifie ton identifiant / fichier et le vol généré dans SimBrief.'};}
+    finally{assistImportBusy=false;}
+  });
   ipcMain.handle('a350:confirmV2',(e)=>{
     if(!trustedSpeechEvent(e)||demo||!identity?.title||Date.now()-identity.titleAt>1500||status.profileMode!=='a350-candidate')return {ok:false};
     const current=identifyA350(identity.title,{titleAt:identity.titleAt,now:Date.now()});
@@ -471,7 +539,7 @@ app.whenReady().then(async () => {
     if(!trustedSpeechEvent(e)||demo||!(a350Report?.identity?.confirmed||a350Report?.identity?.status==='candidate'))return {ok:false,error:'A350-900 non observé.'};
     const epoch=identity?.epoch;
     const entry=a350Report.diagnostic;
-    const diagnostic={profile:'iniBuilds A350-900 V2 · lecture seule par défaut / NAV expérimental',version:app.getVersion(),generatedAt:new Date().toISOString(),diagnostic:entry,groundLightTests:a350Actions.snapshot(),manualObservations:a350Manual.snapshot().records,inputEvents:sim.inputDiagnostics()};
+    const diagnostic={profile:'iniBuilds A350-900 V2 · lecture seule par défaut / NAV expérimental',version:app.getVersion(),generatedAt:new Date().toISOString(),diagnostic:entry,groundLightTests:a350Actions.snapshot(),manualObservations:a350Manual.snapshot().records,fmsObservation:assist.view().fms,inputEvents:sim.inputDiagnostics()};
     try{
       const r=await dialog.showSaveDialog(win,{title:'Exporter le diagnostic A350 sans données personnelles',defaultPath:'Copilote-A350-diagnostic.json',filters:[{name:'JSON',extensions:['json']}]});
       if(r.canceled||!r.filePath)return {ok:false,canceled:true};

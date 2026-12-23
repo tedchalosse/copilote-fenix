@@ -7,7 +7,7 @@ const PHASES = [
 ];
 let settings = null;
 let status = {};
-const readonlyMode=()=>!status.demo && !!status.sim && ['a350-candidate','a350-confirmed','unsupported','unknown'].includes(status.profileMode);
+const readonlyMode=()=>!status.demo && !!status.sim && ['a350-candidate','a350-confirmed','pmdg-readonly','unsupported','unknown'].includes(status.profileMode);
 // Presentation only: live control gates remain unchanged.
 const fenixPresentation=s=>!!s.demo||(!!s.sim&&s.profileMode==='fenix'&&!!s.recognized);
 const a350Presentation=s=>!s.demo&&!!s.sim&&['a350-candidate','a350-confirmed'].includes(s.profileMode);
@@ -171,16 +171,16 @@ function chip(id, cls, text) {
 }
 function showStatus(s) {
   const was=readonlyMode(),wasFenix=fenixPresentation(status);status = s;const ro=readonlyMode();
-  const fen=fenixPresentation(s),a350=a350Presentation(s),neutral=!fen&&!a350;
+  const fen=fenixPresentation(s),a350=a350Presentation(s),pmdg=!s.demo&&!!s.sim&&s.profileMode==='pmdg-readonly',neutral=!fen&&!a350&&!pmdg;
   document.body.classList.toggle('profile-readonly',ro);
   document.body.classList.toggle('profile-neutral',neutral);
   $('a350Panel').classList.toggle('hidden',!a350);$('a350Checklist').classList.toggle('hidden',!a350);
   $('aircraftWelcome').classList.toggle('hidden',!neutral);
-  $('neutralChecklist').classList.toggle('hidden',!neutral);
+  $('neutralChecklist').classList.toggle('hidden',!neutral&&!pmdg);
   $('welcomeTitle').textContent=!s.sim?'Bienvenue à bord':s.profileMode==='unknown'?'Identification de l’avion':'Avion non reconnu';
   $('welcomeText').textContent=!s.sim?'Lance Microsoft Flight Simulator 2024 et charge un avion compatible. Le Copilote détecte le profil automatiquement.':s.profileMode==='unknown'?'MSFS est connecté. En attente de l’identité de l’avion ; aucune commande n’est envoyée.':'MSFS est connecté, mais aucun profil compatible n’est identifié. Aucune commande ne sera envoyée.';
   $('cancelBtn').disabled=!fen;$('cancelBtn').classList.toggle('hidden',!fen);$('demoBtn').disabled=ro;
-  $('profileBrand').textContent=s.demo?'Démonstration Fenix A320':fen?'Fenix A320 · version test':a350?(s.profileMode==='a350-confirmed'?'iniBuilds A350-900 V2 · expérimental':'A350-900 · V2 à confirmer'):'MSFS 2024 · version test';
+  $('profileBrand').textContent=s.demo?'Démonstration Fenix A320':fen?'Fenix A320 · version test':a350?(s.profileMode==='a350-confirmed'?'iniBuilds A350-900 V2 · expérimental':'A350-900 · V2 à confirmer'):pmdg?'PMDG 777-300ER · lecture seule':'MSFS 2024 · version test';
   for(const id of ['chipFenix','chipAtc','chipGsx'])$(id).classList.toggle('hidden',!fen);
   if(ro){showPending(null);showChecklist(null);}
   if(was!==ro)applyVoice();
@@ -191,7 +191,7 @@ function showStatus(s) {
   } else {
     chip('chipSim', s.sim ? 'on' : '', s.sim ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024');
     if(fen)chip('chipFenix', s.fenix ? 'on' : 'bad', s.fenix ? 'Interface Fenix OK' : 'Interface Fenix absente');
-    chip('chipAc', !s.sim ? '' : s.recognized ? 'on' : 'mid', !s.sim ? 'Aucun avion chargé' : a350?(s.profileMode==='a350-confirmed'?'A350-900 V2 · expérimental':'A350-900 · V2 à confirmer'):fen?'Fenix A320 reconnu':s.profileMode==='unknown'?'Identification en cours':'Avion non reconnu');
+    chip('chipAc', !s.sim ? '' : s.recognized ? 'on' : 'mid', !s.sim ? 'Aucun avion chargé' : a350?(s.profileMode==='a350-confirmed'?'A350-900 V2 · expérimental':'A350-900 · V2 à confirmer'):fen?'Fenix A320 reconnu':pmdg?'PMDG 777-300ER · indications':s.profileMode==='unknown'?'Identification en cours':'Avion non reconnu');
   }
   if(fen&&!wasFenix){chip('chipAtc','','ATC en attente');chip('chipGsx','','GSX en attente');}
   for(const id of ['chipFenix','chipAtc','chipGsx'])$(id).classList.toggle('hidden',!fen);
