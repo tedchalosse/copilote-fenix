@@ -46,6 +46,8 @@ app.whenReady().then(async()=>{
   await win.loadFile(path.resolve(__dirname,'../src/ui/index.html'));
   const run=s=>win.webContents.executeJavaScript(s,true);
   const wait=()=>new Promise(r=>setTimeout(r,200));
+  const shotDir=path.resolve('cockpit-shots');fs.mkdirSync(shotDir,{recursive:true});
+  const shot=async(name,w,h,three=false)=>{win.setContentSize(w,h);await wait();await run("document.querySelector('main').scrollTo(0,0)");await wait();const sizes=await run(`(()=>{const main=document.querySelector('main'),c=[...document.querySelectorAll('#page-vol>.cols>.col')].map(e=>{const r=e.getBoundingClientRect();return {x:r.x,w:r.width}});return {w:innerWidth,h:innerHeight,main:main.clientWidth,scroll:main.scrollWidth,right:document.querySelector('.sound-strip').getBoundingClientRect().right,c}})()`);assert.equal(sizes.w,w);assert.equal(sizes.h,h);assert.ok(sizes.scroll<=sizes.main+2&&sizes.right<=w+1,JSON.stringify(sizes));if(three){assert.equal(sizes.c.length,3);assert.ok(sizes.c.every(x=>x.w>=270)&&sizes.c[0].x<sizes.c[1].x&&sizes.c[1].x<sizes.c[2].x,JSON.stringify(sizes));}const png=await win.webContents.capturePage();assert.deepEqual(png.getSize(),{width:w,height:h});fs.writeFileSync(path.join(shotDir,name+'.png'),png.toPNG());};
   // Actual startup UI: generic welcome before any simulator status.
   await wait();
   assert.equal(await run("document.title"),"Copilote MSFS 2024");
@@ -57,6 +59,7 @@ app.whenReady().then(async()=>{
   assert.equal(await run("document.querySelector('.mcducard').getBoundingClientRect().width"),0);
   assert.equal(await run("document.querySelector('#page-vol aside').getBoundingClientRect().width"),0);
   assert.doesNotMatch(await run("document.getElementById('feed').innerText"),/Lance MSFS 2024 avec le Fenix/);
+  await shot('copilote-accueil-1278',1278,833);win.setContentSize(1100,800);await wait();
   await run("document.querySelector('[data-tab=checklists]').click()");
   assert(await run("document.getElementById('neutralChecklist').getBoundingClientRect().width")>0);
   assert.equal(await run("document.getElementById('clList').getBoundingClientRect().width"),0);
@@ -180,6 +183,8 @@ app.whenReady().then(async()=>{
   assert.equal(await run("document.getElementById('chipFenix').getBoundingClientRect().width"),0);
   assert.match(await run("document.getElementById('a350Observations').textContent"),/verrouillage non vérifié/);
   assert.equal(await run("document.getElementById('a350Confirm').classList.contains('hidden')"),true);
+  await run("(()=>{const c=document.createElement('span');c.id='fixtureLabel';c.className='chip';c.textContent='DONNÉES DE TEST';document.querySelector('.chips').append(c)})()");
+  await shot('copilote-a350-1278',1278,833);await run("document.getElementById('fixtureLabel').remove()");win.setContentSize(1100,800);await wait();
   await run("document.getElementById('a350Diagnostic').click()");await wait();assert.equal(a350DiagnosticCalls,1);
   assert.equal(await run("document.getElementById('a350GroundPanel').classList.contains('hidden')"),false);
   assert.equal(await run("document.getElementById('a350NavOn').disabled"),true);
@@ -262,6 +267,19 @@ app.whenReady().then(async()=>{
   assert.equal(await run("document.getElementById('pmdgPanel').classList.contains('hidden')"),true);
   win.webContents.send('status',{sim:false,fenix:false,recognized:false,profileMode:'demo',demo:true});await wait();
   assert.equal(await run("document.getElementById('assistPanel').classList.contains('hidden')"),true);
+  // Actual renderer, existing demo mode, simulated data explicitly identified.
+  await run("document.querySelector('[data-tab=vol]').click();document.getElementById('feed').replaceChildren()");
+  win.webContents.send('settings',{...DEFAULT_SETTINGS,sounds:false,speech:{...DEFAULT_SETTINGS.speech,enabled:false}});
+  win.webContents.send('view',{phase:'DESCENT',state:{ias:250,alt:14000,vs:-1700,gs:287},view:{gear:'up',flapsName:'0',spoilersArmed:false,baroStd:true,landingLights:'off',seatbelts:true,autobrake:'MED',apuAvail:false,fcuAlt:6000,v1:141,vr:145,v2:150},gsx:{active:false}});
+  win.webContents.send('mcdu',{onFpln:true,screen:{title:'F-PLN          LAT123',lines:['LFPG 26R      08:55','  MOPAR       FL350','  T/D         09:42','  NISAR       FL140','  DECEL       09:56','  LFMN 04L    10:15'],scratchpad:''},td:{utc:{h:9,m:42},nm:24,mins:8},sc:{utc:{h:9,m:47},nm:11,mins:3,alt:10000},decel:{utc:{h:9,m:56},nm:42,mins:14},approachActivated:false});
+  for(const event of [{kind:'info',en:'Descent briefing complete',fr:'Briefing de descente terminé.'},{kind:'callout',en:'Passing flight level 140',fr:'Passage du niveau 140.'},{kind:'checklist',en:'Seat belts on',fr:'Consigne ceintures allumée.'},{kind:'question',en:'Set QNH?',fr:'Régler le QNH ?'}])win.webContents.send('bubble',{...event,t:Date.now()});
+  win.webContents.send('pending',{en:'Set QNH?',fr:'Régler le QNH ?',mustAnswer:true,auto:false});
+  await wait();assert.match(await run("document.getElementById('profileBrand').textContent"),/Démonstration/);
+  await shot('copilote-demo-1278',1278,833,true);
+  await shot('copilote-demo-1280',1280,720,true);
+  await shot('copilote-demo-1920',1920,1080,true);
+  assert.equal(await run("document.querySelectorAll('[data-cmd]').length"),27);
+  console.log('Test.31 : captures du vrai renderer à 1278×833, 1280×720 et 1920×1080 ; profils isolés, aucune commande envoyée.');
   console.log('Test.30 : briefing opt-in, surveillance visuelle, PMDG et relevé FMS manuel, profils isolés.');
   assert.deepEqual(errors,[]);
   console.log('Interface Test.22 : checklist avec preuve, approche, LAT Charts, débrief et volume OK.');

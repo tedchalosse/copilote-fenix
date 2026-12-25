@@ -8,13 +8,13 @@
 <link rel="stylesheet" href="debrief.css">
 <link rel="stylesheet" href="charts-link.css">
 <link rel="stylesheet" href="flight-assist.css">
+<link rel="stylesheet" href="lat-cockpit.css">
 </head>
 <body class="profile-neutral">
 <header class="top">
-  <div class="brand">
-    <span class="flag" aria-hidden="true"><i></i><i></i><i></i></span>
-    <span class="name">COPILOTE</span>
-    <span class="sub" id="profileBrand">MSFS 2024 · version test</span>
+  <div class="brand lat-cop-brand">
+    <svg class="lat-cop-logo" viewBox="0 0 180 56" aria-hidden="true"><g fill="#fff"><path d="M2 5c20 7 31 7 54 10 5 1 9 5 9 9-12-5-23-8-35-9C18 14 9 11 2 5z"/><path d="M8 17c15 6 33 4 51 9 5 2 8 5 8 9-9-5-21-8-32-8C20 26 13 22 8 17z"/><path d="M19 30c11 4 23 0 39 5 5 2 6 5 4 9-12-5-30-5-43-14z"/><text x="66" y="44" font-family="Segoe UI,Arial,sans-serif" font-weight="900" font-style="italic" font-size="47">LAT</text></g><path fill="#156aca" d="M158 9h10l-18 36h-10z"/><path fill="#e71c3a" d="M169 9h9l-18 36h-9z"/></svg>
+    <div class="brand-copy"><div class="name">LES AILES TRICOLORES <span class="lat-cop-name">COPILOTE</span></div><div class="sub" id="profileBrand">MSFS 2024 · version test</div></div>
   </div>
   <div class="chips">
     <span class="chip" id="chipSim"><b class="dot"></b><span>MSFS 2024</span></span>
@@ -52,7 +52,7 @@
   <!-- EN VOL -->
   <section class="page active" id="page-vol">
     <section class="card aircraft-welcome" id="aircraftWelcome" aria-label="Appareils pris en charge">
-      <div class="cardhead"><span class="label">COPILOTE · MSFS 2024</span><span class="tag">Version test</span></div>
+      <div class="cardhead"><span class="label">LES AILES TRICOLORES · COCKPIT VIRTUEL</span><span class="tag">Version test</span></div>
       <h2 id="welcomeTitle">Bienvenue à bord</h2>
       <p class="hint" id="welcomeText">Lance Microsoft Flight Simulator 2024 et charge un avion compatible. Le Copilote détecte le profil automatiquement.</p>
       <div class="welcome-aircraft">
@@ -117,6 +117,10 @@
             <button type="button" class="btn ghost-dark hidden" id="a350Diagnostic">Exporter le diagnostic local</button>
             <span class="hint" role="status" id="a350ActionState"></span>
           </div>
+          <div id="a350Telemetry" class="a350-telemetry" aria-live="polite"></div>
+          <h3 id="a350Phase">Phase inconnue</h3>
+          <ul id="a350Observations" class="a350-observations"></ul>
+          <p class="hint">Indications MSFS générales, sans checklist constructeur certifiée ni validation automatique.</p>
           <div id="a350GroundPanel" class="hidden">
             <h3>Manipulations expérimentales · feux NAV au parking</h3>
             <p class="hint">Aucune commande au lancement. Vérifie que le frein de parc est serré, moteurs arrêtés, avion immobile. V2 ne garantit pas la compatibilité des commandes génériques MSFS.</p>
@@ -159,18 +163,24 @@
               <button type="button" class="btn" id="assistFmsSave" disabled>Enregistrer le relevé</button></div>
             <p class="hint" id="assistFmsNote" aria-live="polite">Lecture automatique : indisponible.</p>
           </details>
-          <div id="a350Telemetry" class="a350-telemetry" aria-live="polite"></div>
-          <h3 id="a350Phase">Phase inconnue</h3>
-          <ul id="a350Observations" class="a350-observations"></ul>
-          <p class="hint">Indications MSFS générales, sans checklist constructeur certifiée ni validation automatique.</p>
         </section>
         <div class="card feedcard">
           <div class="cardhead">
-            <span class="label">LE COPILOTE</span>
+            <span class="label">ÉCHANGES AVEC LE COPILOTE</span>
             <span class="heard" id="heard"></span>
           </div>
           <div class="feed" id="feed" aria-live="polite"></div>
         </div>
+
+
+      </div>
+
+      <div class="col instrument" data-fenix-only>
+        <div class="card">
+          <div class="cardhead"><span class="label">ÉTAT DE L'AVION</span></div>
+          <div class="tiles" id="tiles"></div>
+        </div>
+
 
         <div class="card mcducard" data-fenix-only>
           <div class="cardhead">
@@ -188,22 +198,17 @@
             </div>
           </div>
         </div>
-      </div>
-
-      <aside class="col side" data-fenix-only>
-        <div class="card">
-          <div class="cardhead"><span class="label">ÉTAT DE L'AVION</span></div>
-          <div class="tiles" id="tiles"></div>
-        </div>
         <div class="card" id="approachMonitor">
           <div class="cardhead"><span class="label">SURVEILLANCE APPROCHE</span><span id="approachMonitorTag" class="tag">En attente</span></div>
           <p class="hint" id="approachMonitorMeta">Contrôle indicatif dans MSFS, aucune action sur l'avion.</p>
           <div id="approachMonitorChecks" class="approach-checks" aria-live="polite"></div>
         </div>
+      </div>
 
+      <aside class="col side" data-fenix-only>
         <div class="card">
           <div class="cardhead">
-            <span class="label">ORDRES</span>
+            <span class="label">COMMANDES COCKPIT</span>
             <button type="button" class="mic" id="micBtn" aria-label="Parler au copilote">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
               <span id="micText">Voix désactivée</span>

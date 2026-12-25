@@ -1,0 +1,99 @@
+# Validation privée Windows, aucune publication.
+name: Vérifier Copilote Test.31
+on:
+  push:
+    branches: ['preview-cockpit-design-0.6.0-test.31']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/preview-cockpit-design-0.6.0-test.31'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vérifier le moteur et tous les profils existants octet par octet
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=ff7fbbb3c10463b1f51538a25ba88af7dae54de2
+          git merge-base --is-ancestor "$BASE" HEAD
+          git ls-tree -r --name-only "$BASE" src/core src/profiles | while IFS= read -r file; do
+            test "$(git rev-parse "$BASE:$file")" = "$(git rev-parse "HEAD:$file")"
+            git cat-file blob "HEAD:$file" > "$file"
+            sha256sum "$file"
+          done
+          echo "4e3ca0e2a612a3003ede528e1b7a40e4986d12d61409696615752362b4edf094  src/profiles/fenix-a320.json" | sha256sum -c -
+          for file in main.js preload.js src/ui/app.js src/ui/flight-assist.js src/ui/voice.js src/ui/sounds.js; do
+            test "$(git rev-parse "$BASE:$file")" = "$(git rev-parse "HEAD:$file")"
+          done
+          test "$(node -p "require('./package.json').version")" = "0.6.0-test.31"
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Tests de régression et modules consultatifs
+        run: npm test
+      - name: Vérifier l’interface dans Electron
+        timeout-minutes: 3
+        run: npx --no-install electron test/ui-integrated.cjs
+      - name: Ranger les captures locales de test
+        uses: actions/upload-artifact@v4
+        with:
+          name: Copilote-cockpit-design-test31
+          path: cockpit-shots/*.png
+          retention-days: 7
+          if-no-files-found: error
+      - name: Démarrer l'application Windows sans simulateur et afficher l'accueil
+        timeout-minutes: 2
+        shell: bash
+        env:
+          COPILOTE_SHOT: smoke-accueil.png
+          COPILOTE_SHOT_WAIT: 900
+        run: |
+          npx --no-install electron .
+          node -e "const fs=require('node:fs');const a=fs.readFileSync('smoke-accueil.png');if(a.length<10000||a.subarray(1,4).toString()!=='PNG')process.exit(1);fs.unlinkSync('smoke-accueil.png');"
+      - name: Démarrer l'application Windows et ouvrir la démo Fenix sans simulateur
+        timeout-minutes: 2
+        shell: bash
+        env:
+          COPILOTE_SHOT: smoke-fenix.png
+          COPILOTE_SHOT_WAIT: 9000
+        run: |
+          npx --no-install electron .
+          node -e "const fs=require('node:fs');const a=fs.readFileSync('smoke-fenix.png');if(a.length<10000||a.subarray(1,4).toString()!=='PNG')process.exit(1);fs.unlinkSync('smoke-fenix.png');"
+      - name: Fabriquer l'installateur sans publication
+        run: npm run dist
+      - name: Vérifier installateur et manifeste Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          node <<'NODE'
+          const fs=require('node:fs'), crypto=require('node:crypto'), assert=require('node:assert/strict');
+          const file='Copilote-Fenix-Setup-0.6.0-test.31.exe';
+          const exe=fs.readFileSync('dist/'+file);
+          assert.equal(exe.subarray(0,2).toString(),'MZ');
+          const manifest=fs.readFileSync('dist/test.yml','utf8').replace(/\r/g,'').split('\n').map(l=>l.trim());
+          const hash=crypto.createHash('sha512').update(exe).digest('base64');
+          for(const line of ['version: 0.6.0-test.31','path: '+file,'- url: '+file,'sha512: '+hash,'size: '+exe.length])
+            assert.ok(manifest.includes(line),'Entrée manquante : '+line);
+          const map=JSON.parse(require('node:zlib').gunzipSync(fs.readFileSync('dist/'+file+'.blockmap')));
+          assert.equal(map.version,'2');
+          assert.equal(map.files[0].sizes.reduce((sum,n)=>sum+n,0),exe.length);
+          for(const path of [file,file+'.blockmap','test.yml']){
+            const b=fs.readFileSync('dist/'+path);console.log(path,b.length,crypto.createHash('sha256').update(b).digest('hex'));
+          }
+          NODE
+      - name: Ranger l'installateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: Copilote-cockpit-design-0.6.0-test.31
+          path: |
+            dist/Copilote-Fenix-Setup-*.exe
+            dist/Copilote-Fenix-Setup-*.exe.blockmap
+            dist/test.yml
+          retention-days: 30
+          if-no-files-found: error
