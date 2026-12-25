@@ -59,7 +59,7 @@ app.whenReady().then(async()=>{
   assert.equal(await run("document.querySelector('.mcducard').getBoundingClientRect().width"),0);
   assert.equal(await run("document.querySelector('#page-vol aside').getBoundingClientRect().width"),0);
   assert.doesNotMatch(await run("document.getElementById('feed').innerText"),/Lance MSFS 2024 avec le Fenix/);
-  await shot('copilote-accueil-1278',1278,833);assert(await run("!document.querySelector('.welcome-hero-photo')&&[document.body,document.querySelector('.top'),document.querySelector('main'),document.getElementById('aircraftWelcome')].every(e=>!getComputedStyle(e).backgroundImage.includes('url('))&&getComputedStyle(document.getElementById('aircraftWelcome')).backgroundImage.includes('linear-gradient')"));win.setContentSize(1100,800);await wait();
+  await shot('copilote-accueil-1278',1278,833);assert(await run("!document.querySelector('.welcome-hero-photo')&&[document.querySelector('.top'),document.querySelector('main'),document.getElementById('aircraftWelcome')].every(e=>getComputedStyle(e).backgroundImage.includes('flight-instruments.svg')&&!getComputedStyle(e).backgroundImage.includes('fond.webp'))"));win.setContentSize(1100,800);await wait();
   await run("document.querySelector('[data-tab=checklists]').click()");
   assert(await run("document.getElementById('neutralChecklist').getBoundingClientRect().width")>0);
   assert.equal(await run("document.getElementById('clList').getBoundingClientRect().width"),0);

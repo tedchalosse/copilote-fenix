@@ -1,4 +1,4 @@
-/* LAT flight-deck application identity — navy panels, no photographic wallpaper. Presentation only. */
+/* LAT flight-deck application identity — navy instruments, no photographic wallpaper. Presentation only. */
 :root {
  --navy:#e8f4ff; --navy-2:#173650; --navy-line:#476987;
  --red:#b51e3d; --red-soft:#492339;
@@ -8,7 +8,7 @@
 }
 html {color-scheme:dark}
 body {font:14px/1.45 var(--body);color:var(--navy);background:#0b1c31;}
-.top {padding:13px 18px;gap:14px;background:linear-gradient(105deg,#0b2039 0%,#132e4a 63%,#0b1d32 100%);border-bottom:1px solid #526b87;min-height:82px;}
+.top {padding:13px 18px;gap:14px;background:linear-gradient(90deg,#0b2039f5 0%,#102b46e6 42%,#0d2138ab 100%),url('assets/flight-instruments.svg') right 42% / 900px auto no-repeat;border-bottom:1px solid #526b87;min-height:82px;}
 .lat-cop-brand {gap:12px;min-width:0;flex-shrink:0}
 .lat-cop-logo {width:118px;height:auto;flex:none;filter:drop-shadow(0 2px 6px #000b)}
 .brand-copy {min-width:0}
@@ -23,9 +23,9 @@ body {font:14px/1.45 var(--body);color:var(--navy);background:#0b1c31;}
 .tab {font-size:13px;color:#aec4d9;padding:12px 16px}
 .tab:hover {background:#18344e;color:#fff}
 .tab.active {color:#fff;background:#142e48;border-bottom-color:#b51e3d}
-main {background:linear-gradient(145deg,#102640 0%,#0d2138 50%,#0b1b2f 100%);}
+main {background:linear-gradient(120deg,#0b1b2fd6,#1026409e),url('assets/flight-instruments.svg') center 53% / cover no-repeat fixed;}
 .page {padding:14px 16px 24px;max-width:1800px}
-.card {position:relative;background:rgba(9,31,50,.96);color:#e5f1fc;border:1px solid #42627e;border-radius:8px;box-shadow:0 4px 14px #06112470;backdrop-filter:none;padding:14px}
+.card {position:relative;background:rgba(9,31,50,.91);color:#e5f1fc;border:1px solid #42627e;border-radius:8px;box-shadow:0 4px 14px #06112470;backdrop-filter:none;padding:14px}
 .card > .cardhead {padding:10px 12px;margin:-14px -14px 12px;background:#122e49;border-radius:7px 7px 0 0;border-bottom:1px solid #40617d;min-height:40px}
 .card > .cardhead.mt {margin:16px -14px 12px;border-top:1px solid #40617d;border-radius:0}
 .cardhead .label {color:#ecf5ff;font-size:13px;letter-spacing:.7px;font-weight:800}
@@ -64,7 +64,7 @@ body.profile-neutral #page-vol .feedcard:has(#feed:empty) {display:none}
 .aircraft-welcome h2 {font:800 clamp(28px,3vw,44px)/1.2 var(--head);margin:7px 0 9px;color:#fff;letter-spacing:-.6px}
 .aircraft-welcome >.hint {color:#dfebf7;font-size:14px;max-width:750px}
 .welcome-aircraft {grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:18px 0 14px}
-.welcome-profile {background:#0d2943e8;border:1px solid #6084a0;border-radius:8px;border-top:3px solid #69a6dc;padding:16px}
+.welcome-profile {background:#0d2943f4;border:1px solid #6084a0;border-radius:8px;border-top:3px solid #69a6dc;padding:16px}
 .welcome-profile h3 {font-size:17px;color:#fff}
 .welcome-profile p {color:#bad0e4;font-size:13px}
 .welcome-profile:first-child {border-top-color:#69d89d}
@@ -92,7 +92,7 @@ body.profile-neutral #page-vol .feedcard:has(#feed:empty) {display:none}
 .ptext {flex:1 1 190px}
 .pbtns {width:100%;gap:8px}
 .pbtns .btn {min-height:38px;min-width:0;flex:1}
-.feedcard {min-height:300px}
+.feedcard {min-height:300px;background:linear-gradient(90deg,#091f32fa 4%,#091f32d9 100%),url('assets/flight-instruments.svg') 65% bottom / 860px auto no-repeat;}
 .feed {height:clamp(270px,49vh,540px);gap:9px;min-width:0}
 .msg {gap:7px;align-items:flex-start}
 .avatar {width:29px;height:29px;opacity:.95}
@@ -173,7 +173,7 @@ body.profile-neutral #page-vol .feedcard:has(#feed:empty) {display:none}
 }
 
 /* Compact welcome and subtle tricolour brand accents, without architectural or aircraft photographs. */
-.aircraft-welcome {background:linear-gradient(115deg,#102b47 0%,#122b45 55%,#0c2139 100%);min-height:0;padding:20px;}
+ .aircraft-welcome {background:linear-gradient(90deg,#102b47f7 0%,#122b45e6 49%,#0c21396b 100%),url('assets/flight-instruments.svg') right 49% / cover no-repeat;min-height:0;padding:20px;}
 .welcome-hero {display:block;position:relative;border-left:3px solid #b51e3d;padding-left:16px;}
 .welcome-hero-copy {padding:2px 0 6px;min-width:0}
 .welcome-hero-copy .cardhead {margin:0 0 10px;flex-wrap:wrap}
