@@ -1,6 +1,7 @@
 'use strict';
 // Separate, opt-in MSFS advisory services. No simulator transport or command API.
 const {identifyPMDG,is777Title,pmdgView}=require('./pmdg-readonly');
+const {identifyIFly}=require('./ifly-readonly');
 const MAX_BYTES=4*1024*1024, OFP_MAX_AGE=12*3600*1000, LIVE_MAX_AGE=4000, FRAME_MAX_AGE=1500;
 const clean=(v)=>typeof v==='string'?v.trim():'';
 const finite=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max?v:null;
@@ -81,11 +82,12 @@ function atcIdentity(st,now=Date.now()){
 }
 function sessionIdentity(s,mode,now){
   if(!s||s.paused||!fresh(s.t,now,FRAME_MAX_AGE)||!fresh(s.titleAt,now,FRAME_MAX_AGE)||!Number.isSafeInteger(s.epoch)||!clean(s.title))return null;
-  if(!['fenix','a350-confirmed','pmdg-readonly'].includes(mode))return null;
+  if(!['fenix','a350-confirmed','pmdg-readonly','ifly-readonly'].includes(mode))return null;
   if(mode==='pmdg-readonly'&&!identifyPMDG(s.title,s.titleAt,now))return null;
+  if(mode==='ifly-readonly'&&!identifyIFly(s.title,s.titleAt,now))return null;
   return {key:mode+':'+s.epoch+':'+s.title,mode};
 }
-function matchesType(p,mode){return mode==='pmdg-readonly'?p.aircraft==='B77W':mode==='a350-confirmed'?p.aircraft==='A359':mode==='fenix'?['A319','A320','A321'].includes(p.aircraft):false}
+function matchesType(p,mode){return mode==='ifly-readonly'?p.aircraft==='B38M':mode==='pmdg-readonly'?p.aircraft==='B77W':mode==='a350-confirmed'?p.aircraft==='A359':mode==='fenix'?['A319','A320','A321'].includes(p.aircraft):false}
 function clearance(st,id){
   const a=st?.runwayAssignment;
   if(!a||a.arrivalUnavailable||a.departureUnavailable||st.expect||!id)return null;

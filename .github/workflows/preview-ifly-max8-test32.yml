@@ -1,0 +1,109 @@
+# Validation privée Windows, aucune publication.
+name: Vérifier Copilote Test.32
+on:
+  push:
+    branches: ['preview-ifly-max8-readonly-0.6.0-test.32']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/preview-ifly-max8-readonly-0.6.0-test.32'
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vérifier la base Test.31, les profils existants et le design octet par octet
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=c3f5868c73c1d059c1ca1d45663889aafcba0bdd
+          test "$(git rev-parse HEAD^1)" = "$BASE"
+          git ls-tree -r --name-only "$BASE" src/core src/profiles | while IFS= read -r file; do
+            case "$file" in src/core/sim.js|src/core/flight-assist.js) continue ;; esac
+            test "$(git rev-parse "$BASE:$file")" = "$(git rev-parse "HEAD:$file")"
+            git cat-file blob "HEAD:$file" > "$file"
+          done
+          git diff --exit-code "$BASE" HEAD -- src/ui/assets src/ui/lat-cockpit.css src/ui/styles.css src/ui/flight-assist.css src/ui/flight-assist.js src/ui/voice.js src/ui/sounds.js
+          test "$(git rev-parse "$BASE:src/profiles/fenix-a320.json")" = "$(git rev-parse "HEAD:src/profiles/fenix-a320.json")"
+          echo "4e3ca0e2a612a3003ede528e1b7a40e4986d12d61409696615752362b4edf094  src/profiles/fenix-a320.json" | sha256sum -c -
+          test "$(node -p "require('./package.json').version")" = "0.6.0-test.32"
+          if git diff --name-only "$BASE" HEAD | grep -Ei '\.(zip|exe|dll|pdf|h)$'; then echo 'SDK binaries/headers must not be added'; exit 1; fi
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Tests de régression et modules consultatifs
+        run: npm test
+      - name: Vérifier l’interface dans Electron
+        timeout-minutes: 3
+        run: npx --no-install electron test/ui-integrated.cjs
+      - name: Ranger les captures locales de test
+        uses: actions/upload-artifact@v4
+        with:
+          name: Copilote-iFly-B38M-test32-visuels
+          path: cockpit-shots/*.png
+          retention-days: 7
+          if-no-files-found: error
+      - name: Démarrer l'application Windows sans simulateur et afficher l'accueil
+        timeout-minutes: 2
+        shell: bash
+        env:
+          COPILOTE_SHOT: smoke-accueil.png
+          COPILOTE_SHOT_WAIT: 900
+        run: |
+          npx --no-install electron .
+          node -e "const fs=require('node:fs');const a=fs.readFileSync('smoke-accueil.png');if(a.length<10000||a.subarray(1,4).toString()!=='PNG')process.exit(1);fs.unlinkSync('smoke-accueil.png');"
+      - name: Démarrer l'application Windows et ouvrir la démo Fenix sans simulateur
+        timeout-minutes: 2
+        shell: bash
+        env:
+          COPILOTE_SHOT: smoke-fenix.png
+          COPILOTE_SHOT_WAIT: 9000
+        run: |
+          npx --no-install electron .
+          node -e "const fs=require('node:fs');const a=fs.readFileSync('smoke-fenix.png');if(a.length<10000||a.subarray(1,4).toString()!=='PNG')process.exit(1);fs.unlinkSync('smoke-fenix.png');"
+      - name: Fabriquer l'installateur sans publication
+        run: npm run dist
+      - name: Installer Test.32 silencieusement dans un dossier de test Windows
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $exe = Get-Item -LiteralPath 'dist/Copilote-Fenix-Setup-0.6.0-test.32.exe'
+          $location = Join-Path $env:RUNNER_TEMP 'copilote-ifly-check'
+          $proc = Start-Process -FilePath $exe.FullName -ArgumentList @('/S', "/D=$location") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Installation test : $($proc.ExitCode)" }
+          if (!(Test-Path -LiteralPath (Join-Path $location 'resources/app.asar'))) { throw 'Application installée absente' }
+      - name: Vérifier installateur et manifeste Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          node <<'NODE'
+          const fs=require('node:fs'), crypto=require('node:crypto'), assert=require('node:assert/strict');
+          const file='Copilote-Fenix-Setup-0.6.0-test.32.exe';
+          const exe=fs.readFileSync('dist/'+file);
+          assert.equal(exe.subarray(0,2).toString(),'MZ');
+          const manifest=fs.readFileSync('dist/test.yml','utf8').replace(/\r/g,'').split('\n').map(l=>l.trim());
+          const hash=crypto.createHash('sha512').update(exe).digest('base64');
+          for(const line of ['version: 0.6.0-test.32','path: '+file,'- url: '+file,'sha512: '+hash,'size: '+exe.length])
+            assert.ok(manifest.includes(line),'Entrée manquante : '+line);
+          const map=JSON.parse(require('node:zlib').gunzipSync(fs.readFileSync('dist/'+file+'.blockmap')));
+          assert.equal(map.version,'2');
+          assert.equal(map.files[0].sizes.reduce((sum,n)=>sum+n,0),exe.length);
+          for(const path of [file,file+'.blockmap','test.yml']){
+            const b=fs.readFileSync('dist/'+path);console.log(path,b.length,crypto.createHash('sha256').update(b).digest('hex'));
+          }
+          NODE
+      - name: Ranger l'installateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: Copilote-iFly-0.6.0-test.32
+          path: |
+            dist/Copilote-Fenix-Setup-*.exe
+            dist/Copilote-Fenix-Setup-*.exe.blockmap
+            dist/test.yml
+          retention-days: 30
+          if-no-files-found: error

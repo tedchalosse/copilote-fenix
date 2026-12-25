@@ -1,4 +1,5 @@
 [
+  {"version":"0.6.0-test.32","date":"2026-12-25","added":["Profil iFly 737 MAX 8 consultatif, reconnaissance dédiée par titre, phase de simulation, annonces observées et vérifications manuelles. Lecture seule des six LVAR documentées SDK iFly v1.5 (V1/VR/V2, flaps décollage et atterrissage, VREF), valeurs corroborées ou inconnues."],"fixed":["Aucune écriture iFly, aucun FMC/MCP/TOD, CG, trim ou température SEL inventé. Profil Fenix, A350 et PMDG indépendants et fond instruments conservés. Indications à vérifier dans iFly SP1 en vol réel."],"removed":[]},
   {"version":"0.6.0-test.31","date":"2026-12-25","added":["Nouvelle identité Les Ailes Tricolores assortie au Tracker : bleu nuit et bordeaux, fond graphique d'instruments de vol (sans photographie ni télémétrie fictive), trois colonnes en vol, commandes et instruments organisés."],"fixed":["Affichage adapté à la taille de fenêtre ; accueil, briefing, checklists, réglages, Fenix, A350 et PMDG conservent leurs contrôles et limitations. Moteur, profils et voix inchangés."],"removed":[]},
   {
     "version": "0.6.0-test.30",

@@ -63,6 +63,7 @@
         <article class="welcome-profile"><span class="tag ok">Profil complet</span><h3>Fenix A320</h3><p>Gestes, annonces, checklists, MCDU et coordination ATC déjà intégrés.</p></article>
         <article class="welcome-profile"><span class="tag">Expérimental</span><h3>iniBuilds A350-900 V2</h3><p>Indications et annonces consultatives, relevé manuel et test NAV au parking après activation et confirmation. Pas de gestes automatiques en vol.</p></article>
         <article class="welcome-profile"><span class="tag">Lecture seule</span><h3>PMDG 777-300ER</h3><p>Indications SimConnect génériques. FMS, MCP et systèmes propriétaires non validés ; aucune commande.</p></article>
+        <article class="welcome-profile"><span class="tag">Lecture seule</span><h3>iFly 737 MAX 8</h3><p>Phases et annonces consultatives, indications de performances publiées par le SDK iFly. SP1 à valider dans MSFS ; aucune commande.</p></article>
       </div>
       <p class="hint">Les profils sont indépendants. Le vol de démonstration utilise exclusivement un Fenix A320 simulé.</p>
     </section>
@@ -88,6 +89,17 @@
       <p class="hint" id="pmdgIdentity">En attente d’identité et de trame fraîche.</p>
       <div class="a350-telemetry" id="pmdgTelemetry"></div>
       <p class="hint">Indications génériques MSFS, non qualifiées par PMDG. Aucun accès FMS/MCP/EICAS vérifié, aucune écriture ni commande. Utilise les instruments et checklists de l’avion.</p>
+    </section>
+    <section class="card assist-card hidden" id="iflyPanel" aria-label="iFly 737 MAX 8 lecture seule">
+      <div class="cardhead"><span class="label">IFLY 737 MAX 8 · LECTURE SEULE</span><span class="tag">SDK v1.5 · test</span></div>
+      <p class="hint" id="iflyIdentity">En attente d’identité et de trame fraîche.</p>
+      <h3 id="iflyPhase">Phase non déterminée</h3>
+      <div class="a350-telemetry" id="iflyTelemetry" aria-live="polite"></div>
+      <h3>Indications FMC / configuration prévues</h3>
+      <div class="a350-telemetry" id="iflyPerformance" aria-live="polite"></div>
+      <p class="hint" id="iflySdk">Valeurs SDK brutes, à confirmer sur le FMC/EFB iFly ; aucune valeur n’est calculée ou inscrite par le Copilote.</p>
+      <p class="hint">Aucune commande avion. MCP, TOD, CG, trim de décollage et température SEL non vérifiés ; les checklists et indications de l’avion restent la référence pour MSFS.</p>
+      <h3>Vérifications manuelles de la phase</h3><ul id="iflyObservations" class="a350-observations"></ul>
     </section>
     <div class="card phasebar" data-fenix-only>
       <div class="phasehead">
@@ -270,6 +282,7 @@
   <section class="page" id="page-checklists">
     <div class="card" id="neutralChecklist"><div class="cardhead"><span class="label">CHECKLISTS DU PROFIL</span></div><p class="hint">Charge un avion compatible dans MSFS 2024, ou lance la démonstration Fenix A320. Les checklists disponibles dépendent du profil détecté.</p></div>
     <div class="card hidden" id="a350Checklist"><div class="cardhead"><span class="label">A350 · SUGGESTIONS CONSULTATIVES</span></div><p class="hint">Utilise les checklists de ton avion. Les indications ci-dessous ne cochent aucune ligne automatiquement.</p><ul id="a350ChecklistItems" class="a350-observations"></ul></div>
+    <div class="card hidden" id="iflyChecklist"><div class="cardhead"><span class="label">IFLY 737 MAX 8 · VÉRIFICATIONS MANUELLES</span></div><p class="hint">Indications de simulation, aucune ligne cochée automatiquement. Utilise les checklists iFly.</p><ul id="iflyChecklistItems" class="a350-observations"></ul></div>
     <div class="cols" data-fenix-only>
       <div class="col side narrow">
         <div class="card">

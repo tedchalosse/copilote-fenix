@@ -1,0 +1,41 @@
+{
+  "id": "ifly-737-max8-readonly",
+  "name": "iFly 737 MAX 8 (MSFS 2024)",
+  "identity": "TITLE frais : iFly + 737 MAX 8 / B38M, aucune variante concurrente ; SP1 non détectable par TITLE.",
+  "mode": "observational-sdk-candidate",
+  "controls": {},
+  "sdk": {
+    "version": "1.5",
+    "source": "https://www.flight1.com/products.asp?pid=iflymax8&vid=flt1sf",
+    "document": "Software Development Kit.pdf (archive officielle MSFS_MAX8_SDK_v1.5.zip)",
+    "archiveSHA256": "a46e5cb843d2d8ba791af4b58d2b545f46ee18d437a5bb0f0a99d21656bf6c55",
+    "liveVerified": false,
+    "readOnly": true,
+    "vars": {
+      "v1": "iFly737MAX_Lvar_V1_VAL",
+      "vr": "iFly737MAX_Lvar_VR_VAL",
+      "v2": "iFly737MAX_Lvar_V2_VAL",
+      "takeoffFlap": "iFly737MAX_Lvar_TO_FLAP_VAL",
+      "landingFlap": "iFly737MAX_Lvar_LDG_FLAP_VAL",
+      "vref": "iFly737MAX_Lvar_LDG_VREF_VAL"
+    }
+  },
+  "fms": {
+    "available": false
+  },
+  "telemetry": [
+    "ias",
+    "gs",
+    "alt",
+    "agl",
+    "vs",
+    "onGround",
+    "eng1",
+    "eng2",
+    "n1_1",
+    "n1_2",
+    "parkBrake",
+    "gearPos",
+    "flapsHandleIndex"
+  ]
+}

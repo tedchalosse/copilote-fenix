@@ -44,6 +44,9 @@ const DEF_MONITOR=6,REQ_MONITOR=6;
 // variable, with identity from the SAME response as its data.
 const DEF_GENERIC=7;
 const DEF_A350_LIGHTS=8;
+const DEF_IFLY_SDK=9, DEF_IFLY_FLAPS=10;
+const {identifyIFly,is737Related,SDK_VARS,FLAP_VAR}=require('./ifly-readonly');
+const IFLY_DEFS=Object.freeze({iflySdk:[DEF_IFLY_SDK,SDK_VARS.map(([key,name])=>[key,'L:'+name,'number']),'ifly-sdk-v1.5-lvar'],iflyFlaps:[DEF_IFLY_FLAPS,[['flapsHandleIndex',FLAP_VAR,'number']],'msfs-flaps-handle-index']});
 const A350_LIGHT_VARS=[
   ['navRaw','LIGHT NAV:0','bool'], ['mask','LIGHT ON STATES','mask'],
   ['navExists','ELECTRICAL CIRCUIT EXISTS:20','bool'],
@@ -102,6 +105,7 @@ class Sim extends EventEmitter {
     this._a350Sent=new Map();
     this._a350LastDispatch=null;
     this._a350Manual=null;this._a350ManualDefs=new Map();
+    this._iflyDefs=new Map();this._iflyFrames={};this._iflyRequestAt=0;
     this.genericState = null;
     this.titleAt = null;
     this.epoch = 0;
@@ -305,7 +309,7 @@ class Sim extends EventEmitter {
   }
 
   _fenixTitle(title){
-    if(!this._isFenixTitle||!title)return false;
+    if(!this._isFenixTitle||!title||is737Related(title))return false;
     try{return this._isFenixTitle(title)===true;}catch{return false;}
   }
 
@@ -319,6 +323,7 @@ class Sim extends EventEmitter {
     this.titleAt=titleAt;
     this.state={};
     this.genericState=null;
+    this._iflyFrames={};this._iflyRequestAt=0;
     this.brakes=null;this.appr=null;this.monitor=null;this.xpdr=undefined;this._xpdrAt=null;
     this._guardRequests.clear();
     this._lastGenericRequest=0;this._lastDetailRequest=0;this._lastExtraRequest={};
@@ -364,6 +369,7 @@ class Sim extends EventEmitter {
     this._fenixDefined=false;this._fenixDefineAttempted=false;
     this._fenixExtras={};
     this._a350LightAttempted=false;this._a350LightDefined=false;this._a350Mapped.clear();this._a350ManualDefs.clear();
+    this._iflyDefs.clear();
     this._simEvents=new Map();this._writeDefs=new Map();
     this._invalidateIdentity('connect');
     for(const [,name,unit] of SIMVARS)h.addToDataDefinition(DEF_GENERIC,name,unit,SimConnectDataType.FLOAT64);
@@ -458,6 +464,7 @@ class Sim extends EventEmitter {
         const frame={...s,title,titleAt:now,t:now,epoch:this.epoch,detailed:false,paused:false};
         this.genericState=frame;
         this.emit('genericState',frame);
+        if(this.genericState===frame&&frame.epoch===this.epoch&&this._canReadIFly(this.epoch,title))this._pollIFly(now);
         if(this._canReadA350Lights(this.epoch)&&this._a350LightDefined){
           if(!parkedA350(frame)){this._a350LightHold=null;}
           this._guardedRequest('a350lights',DEF_A350_LIGHTS);
@@ -469,6 +476,17 @@ class Sim extends EventEmitter {
           this._guardedRequest('detail',DEF_STATE);
           for(const [kind,def] of Object.entries(this._fenixExtras))this._guardedRequest(kind,def);
         }
+        return;
+      }
+      if(Object.hasOwn(IFLY_DEFS,p.kind)){
+        if(!this._canReadIFly(p.epoch,p.title))return;
+        const [def,vars,source]=IFLY_DEFS[p.kind],values={};
+        if(p.def!==def)return;
+        for(const [key] of vars){const n=data.readFloat64();values[key]=Number.isFinite(n)?n:null;}
+        const title=cleanTitle(data.readString256());
+        if(title!==p.title||title!==this.title){this._invalidateIdentity('ifly-title-mismatch');return;}
+        this._lastExtraRequest[p.kind]=id;
+        this._iflyFrames[p.kind]={title,epoch:p.epoch,t:now,sequence:id,source,values};
         return;
       }
       if(p.kind==='a350lights'){
@@ -538,6 +556,7 @@ class Sim extends EventEmitter {
       // Truncated or malformed evidence must not authorize writes.
       if(p.kind==='generic'||p.kind==='detail')this._invalidateIdentity('malformed-frame');
       else if(p.kind==='a350lights'){this._a350LightFrame=null;this._a350LightHold=null;}
+      else if(Object.hasOwn(IFLY_DEFS,p.kind)){delete this._iflyFrames[p.kind];this._lastExtraRequest[p.kind]=id;}
       else if(p.kind==='xpdr'){this.xpdr=undefined;this._xpdrAt=null;}
       else if(['brakes','appr','monitor'].includes(p.kind))this[p.kind]=null;
     }
@@ -554,6 +573,34 @@ class Sim extends EventEmitter {
       !!s&&s.detailed===true&&s.epoch===epoch&&s.title===this.title&&this._fresh(s.t,now);
   }
 
+
+  _canReadIFly(epoch,title=this.title){
+    const now=Date.now(),g=this.genericState;
+    return !!this._isFenixTitle&&!!this.handle&&this.connected&&!this._stopped&&this._simRunning!==false&&!this._simPaused&&
+      epoch===this.epoch&&title===this.title&&identifyIFly(title,this.titleAt,now)&&!this._fenixTitle(title)&&
+      !!g&&g.epoch===epoch&&g.title===title&&this._fresh(g.t,now);
+  }
+  _pollIFly(now){
+    if(!this._canReadIFly(this.epoch)||now-this._iflyRequestAt<500)return;
+    this._iflyRequestAt=now;
+    // Optional read-only definitions only after a same-frame iFly identity.
+    // Refused LVARs never interrupt the standard telemetry or other profiles.
+    for(const [kind,[def,vars]] of Object.entries(IFLY_DEFS)){
+      if(!this._iflyDefs.has(kind)){
+        try{
+          for(const [,name,unit] of vars)this.handle.addToDataDefinition(def,name,unit,SimConnectDataType.FLOAT64);
+          this.handle.addToDataDefinition(def,'TITLE',null,SimConnectDataType.STRING256);
+          this._iflyDefs.set(kind,true);
+        }catch{this._iflyDefs.set(kind,false);}
+      }
+      if(this._iflyDefs.get(kind)&&this._canReadIFly(this.epoch))this._guardedRequest(kind,def);
+    }
+  }
+  getIFlySamples(epoch=this.epoch){
+    if(!this._canReadIFly(epoch))return null;
+    const valid=kind=>{const f=this._iflyFrames[kind];return f&&f.epoch===epoch&&f.title===this.title&&this._fresh(f.t)?{...f,values:{...f.values}}:null;};
+    return {sdk:valid('iflySdk'),flaps:valid('iflyFlaps')};
+  }
 
   _canReadA350Lights(epoch){
     const session=this._a350LightSession;
@@ -684,7 +731,7 @@ class Sim extends EventEmitter {
        this._stopped||this._simRunning===false||this._simPaused||
        epoch!==this.epoch||title!==this.title||!this._fresh(this.titleAt)||
        !this.genericState||this.genericState.epoch!==epoch||this.genericState.title!==title||
-       !this._fresh(this.genericState.t)||this._fenixTitle(title))return false;
+       !this._fresh(this.genericState.t)||this._fenixTitle(title)||is737Related(title))return false;
     try{return this._isA350Title(title)===true;}catch{return false;}
   }
 

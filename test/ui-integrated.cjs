@@ -54,6 +54,7 @@ app.whenReady().then(async()=>{
   assert.match(await run("document.getElementById('profileBrand').textContent"),/MSFS 2024/);
   assert.match(await run("document.getElementById('aircraftWelcome').innerText"),/Fenix A320/);
   assert.match(await run("document.getElementById('aircraftWelcome').innerText"),/iniBuilds A350-900 V2/);
+  assert.match(await run("document.getElementById('aircraftWelcome').innerText"),/iFly 737 MAX 8/);
   assert.match(await run("document.getElementById('aircraftWelcome').innerText"),/Pas de gestes automatiques en vol/);
   assert.equal(await run("document.getElementById('chipFenix').getBoundingClientRect().width"),0);
   assert.equal(await run("document.querySelector('.mcducard').getBoundingClientRect().width"),0);
@@ -252,6 +253,38 @@ app.whenReady().then(async()=>{
   await run("document.querySelector('[data-cmd]').click()");await wait();
   win.webContents.send('status',{sim:true,fenix:false,aircraft:'PMDG 777-200ER',recognized:false,profileMode:'unsupported'});await wait();
   assert.equal(await run("document.getElementById('pmdgPanel').classList.contains('hidden')"),true);
+  // Real independent read-only engine report via actual isolated preload.
+  const {IFlyReadOnly}=require('../src/core/ifly-readonly'),max=new IFlyReadOnly(),maxTitle='iFly Boeing 737 MAX8 F-HLAW',maxAt=Date.now()-1000;
+  let maxReport;
+  for(let i=0;i<3;i++){const t=maxAt+250*i,base={title:maxTitle,titleAt:t,t,epoch:1,paused:false};
+    maxReport=max.update({...base,ias:0,gs:0,alt:392,agl:0,vs:0,onGround:true,eng1:0,eng2:0,n1_1:0,n1_2:0,parkBrake:true,gearPos:1},{now:t,samples:{
+      sdk:{...base,source:'ifly-sdk-v1.5-lvar',sequence:1+i*2,values:{v1:142,vr:145,v2:150,takeoffFlap:5,landingFlap:30,vref:137}},
+      flaps:{...base,source:'msfs-flaps-handle-index',sequence:2+i*2,values:{flapsHandleIndex:0}}}});
+  }
+  win.webContents.send('status',{sim:true,fenix:false,aircraft:maxTitle,recognized:true,profileMode:'ifly-readonly'});await wait();
+  win.webContents.send('ifly:state',maxReport);await wait();
+  assert.match(await run("document.getElementById('profileBrand').textContent"),/iFly 737 MAX 8/);
+  assert.equal(await run("document.getElementById('iflyPanel').classList.contains('hidden')"),false);
+  assert.match(await run("document.getElementById('iflyPerformance').textContent"),/V1 \(SDK\)142.*VR \(SDK\)145.*V2 \(SDK\)150.*Flaps décollage \(SDK\)5/);
+  assert.match(await run("document.getElementById('iflyPhase').textContent"),/Au poste/);
+  assert.match(await run("document.getElementById('iflySdk').textContent"),/SP1/);
+  assert.equal(await run("document.getElementById('chipFenix').getBoundingClientRect().width"),0);
+  assert.equal(await run("document.querySelector('.mcducard').getBoundingClientRect().width"),0);
+  assert.equal(await run("document.getElementById('demoBtn').disabled"),true);
+  assert.equal(await run("document.getElementById('a350GroundPanel').getBoundingClientRect().width"),0);
+  await run("document.querySelector('[data-cmd]').click()");await wait();
+  await run("document.querySelector('[data-tab=vol]').click();document.getElementById('assistPanel').open=false;(()=>{const c=document.createElement('span');c.id='fixtureLabel';c.className='chip';c.textContent='DONNÉES DE TEST';document.querySelector('.chips').append(c)})()");
+  await shot('copilote-ifly-max8-1278',1278,833);
+  await run("document.getElementById('fixtureLabel').remove();document.querySelector('[data-tab=checklists]').click()");await wait();
+  assert.match(await run("document.getElementById('iflyChecklistItems').textContent"),/CG.*autobrake RTO/);
+  assert.equal(await run("document.getElementById('clList').getBoundingClientRect().width"),0);
+  await run("document.querySelector('[data-tab=vol]').click()");
+  win.webContents.send('ifly:state',max.update(maxReport,{now:maxAt+10000,connected:false}));await wait();
+  assert.match(await run("document.getElementById('iflyPerformance').textContent"),/Non renseigné/);
+  win.webContents.send('status',{sim:true,fenix:false,aircraft:'Asobo 737 MAX8',recognized:false,profileMode:'unsupported'});await wait();
+  win.webContents.send('ifly:state',maxReport);await wait();assert.equal(await run("document.getElementById('iflyPanel').classList.contains('hidden')"),true);
+  console.log('Test.32 : rapport iFly réel du moteur consultatif, préchargement isolé, valeurs inconnues et changement de profil vérifiés.');
+  win.setContentSize(1100,800);await wait();
   win.webContents.send('status',{sim:true,fenix:false,aircraft:'iniBuilds A350-900 V2',recognized:true,profileMode:'a350-confirmed'});await wait();
   win.webContents.send('assist:state',{...assistEmpty,fmsAvailable:true});await wait();
   await run("document.getElementById('assistFmsPanel').open=true;document.getElementById('assistFmsState').value='visible';document.getElementById('assistFmsState').dispatchEvent(new Event('change'));document.getElementById('assistFmsDistance').value='21.5';document.getElementById('assistFmsSave').click()");

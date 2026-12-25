@@ -24,6 +24,7 @@ const { openGuidePage } = require('./src/core/azure-guide');
 const { LocalVoice } = require('./src/core/local-voice');
 const { AircraftSessionGate, fenixTitle, sharedSettingsPatch, readOnlyPrefs, patchReadOnlyPrefs } = require('./src/core/aircraft-session');
 const { A350ReadOnly, identifyA350 } = require('./src/core/a350-readonly');
+const { IFlyReadOnly, identifyIFly, is737Related } = require('./src/core/ifly-readonly');
 const {A350GroundActions,safe:groundSafe,fresh:groundFresh}=require('./src/core/a350-ground-actions');
 const {A350ManualDiagnostic}=require('./src/core/a350-manual-diagnostic');
 const { SpeechOutput, engineFor, voiceForLocal } = require('./src/core/speech-output');
@@ -47,6 +48,7 @@ let win = null;
 const userDir = () => app.getPath('userData');
 const settingsFile = () => path.join(userDir(), 'settings.json');
 const a350SettingsFile = () => path.join(userDir(), 'settings-a350-readonly.json');
+const iflySettingsFile = () => path.join(userDir(), 'settings-ifly-max8-readonly.json');
 const modelFile = () => path.join(userDir(), 'voice', 'vosk-model-small-en-us-0.15.tar.gz');
 let debrief = null;
 let logStream = null;
@@ -79,11 +81,12 @@ function send(channel, payload) {
 }
 
 // ---------- moteur ----------
-const sim = new Sim(log,{isFenixTitle:recognized,isA350Title:title=>{const now=Date.now(),a=identifyA350(title,{titleAt:now,now});return a.recognized&&a.status!=='unsupported';}});
+const sim = new Sim(log,{isFenixTitle:recognized,isA350Title:title=>{if(is737Related(title))return false;const now=Date.now(),a=identifyA350(title,{titleAt:now,now});return a.recognized&&a.status!=='unsupported';}});
 const fenix = new FenixApi(log);
 const sessions=new AircraftSessionGate(sim,fenix);
 let aircraft=null,fenixToken=null,identity=null,manualConfirmedTitle=null,a350Report=null,a350Prefs=null;
 const a350=new A350ReadOnly();
+const ifly=new IFlyReadOnly();let iflyReport=null,iflyPrefs=null;
 let a350ActionLast='';
 const a350Actions=new A350GroundActions(sim,{onChange:r=>{const key=JSON.stringify(r);if(key!==a350ActionLast){a350ActionLast=key;send('a350:actions',r);}}});
 const a350Manual=new A350ManualDiagnostic(sim,{onChange:r=>send('a350:manual',r)});
@@ -138,15 +141,16 @@ let demo = null;
 let status = { sim: false, fenix: false, aircraft: null, recognized: false, demo: false, profileMode:'unknown' };
 const fenixAllowed=()=>!!demo||sessions.active(fenixToken);
 const usesReadOnlyPrefs=()=>!demo&&!!status.sim&&status.profileMode!=='fenix';
-function activeSettings(){const base=copilot?.settings||{};return usesReadOnlyPrefs()&&a350Prefs?{...base,...a350Prefs}:base;}
+function activeSettings(){const base=copilot?.settings||{},prefs=status.profileMode==='ifly-readonly'?iflyPrefs:a350Prefs;return usesReadOnlyPrefs()&&prefs?{...base,...prefs}:base;}
 function saveA350Prefs(){try{fs.writeFileSync(a350SettingsFile(),JSON.stringify(a350Prefs,null,2));}catch{log('Préférences consultatives non enregistrées.');}}
+function saveIFlyPrefs(){try{fs.writeFileSync(iflySettingsFile(),JSON.stringify(iflyPrefs,null,2));}catch{log('Préférences iFly non enregistrées.');}}
 
 function setStatus(patch) {
   status = { ...status, ...patch };
   send('status', status);
 }
 
-function recognized(title) {return !is777Title(title)&&fenixTitle(title,profile.match);}
+function recognized(title) {return !is737Related(title)&&!is777Title(title)&&fenixTitle(title,profile.match);}
 // Advisory-only status; never passed to the flight engine, transport or ATC command APIs.
 function refreshAssist(force=false){
   const allowed=!demo&&externalAtc===false&&(!fenixAllowed()||(copilot?.atc==='atclat'&&!copilot?.beyondDetected));
@@ -231,6 +235,7 @@ function retireCopilot(reason='interrupted'){
 }
 function currentIdentityMode(info){
   if(!info?.title)return 'unknown';
+  if(is737Related(info.title))return identifyIFly(info.title,info.titleAt,Date.now())?'ifly-readonly':'unsupported';
   if(identifyPMDG(info.title,info.titleAt,Date.now()))return 'pmdg-readonly';
   if(recognized(info.title))return 'fenix';
   const identified=identifyA350(info.title,{titleAt:info.titleAt,manualConfirmedTitle,now:Date.now()});
@@ -242,7 +247,7 @@ function adoptIdentity(info){
   if(demo)return;
   assist.observe(null,'unknown');refreshAssist(true);
   // Every new identity/epoch revokes the old transport permanently.
-  manualConfirmedTitle=null;a350.reset();a350Report=null;a350Actions.reset('Identité changée : commandes désactivées.');a350Manual.reset();
+  manualConfirmedTitle=null;a350.reset();a350Report=null;ifly.reset();iflyReport=null;a350Actions.reset('Identité changée : commandes désactivées.');a350Manual.reset();
   retireCopilot();
   chartsLink.invalidate('Avion changé ou identité à vérifier.');refreshCharts();
   const mode=currentIdentityMode(info);
@@ -253,11 +258,34 @@ function adoptIdentity(info){
     buildCopilot(settings,fenixToken);
     fenix.start();
   }else fenix.stop();
-  setStatus({profileMode:mode,aircraft:info?.title||null,recognized:mode==='fenix',fenix:mode==='fenix'&&fenix.connected});
-  send('a350:state',null);send('settings',copilotSafeSettings());registerShortcut();applyVoiceKey();
+  setStatus({profileMode:mode,aircraft:info?.title||null,recognized:mode==='fenix'||mode==='ifly-readonly',fenix:mode==='fenix'&&fenix.connected});
+  send('a350:state',null);send('ifly:state',null);send('settings',copilotSafeSettings());registerShortcut();applyVoiceKey();
+}
+function speakIFly(text){
+  const sp={...(activeSettings().speech||{})};
+  if(!text||!sp.enabled||!speechOutput?.ready(sp)||status.profileMode!=='ifly-readonly')return;
+  const epoch=speechEpoch,aircraft=identity,deadline=Date.now()+4500;
+  const p=speechOutput.speak(text,sp).catch(()=>null);
+  speechChain=speechChain.then(()=>p).then(result=>{
+    const f=sim.genericState,now=Date.now();
+    if(status.profileMode==='ifly-readonly'&&sim.connected&&f&&aircraft&&aircraft.epoch===identity?.epoch&&aircraft?.title===identity?.title&&
+      f.epoch===aircraft.epoch&&f.title===aircraft.title&&identifyIFly(f.title,f.titleAt,now)&&now>=f.t&&now-f.t<=1500)
+      sendSpeech(result,epoch,text,deadline);
+  });
+}
+function observeIFly(s){
+  if(demo||status.profileMode!=='ifly-readonly')return;
+  iflyReport=ifly.update(s,{now:Date.now(),connected:sim.connected,samples:sim.getIFlySamples(s?.epoch)});
+  send('ifly:state',iflyReport);
+  for(const e of iflyReport.events){
+    send('bubble',{kind:e.kind,en:e.en,fr:e.fr,t:e.t});
+    if(e.en)speakIFly(e.en);
+  }
 }
 function observeAdvisory(s){
   if(demo||status.profileMode==='fenix'||status.profileMode==='pmdg-readonly')return;
+  if(status.profileMode==='ifly-readonly'){observeIFly(s);return;}
+  if(is737Related(s.title))return;
   a350Report=a350.update(s,{now:Date.now(),manualConfirmedTitle,paused:!!s.paused,connected:sim.connected});
   const found=a350Report.identity;
   const mode=found?.confirmed?'a350-confirmed':found?.status==='candidate'?'a350-candidate':(s.title?'unsupported':'unknown');
@@ -272,6 +300,8 @@ function wireCopilot() {
   buildCopilot(loadSettings());
   let saved=null;try{saved=JSON.parse(fs.readFileSync(a350SettingsFile(),'utf8'));}catch{}
   a350Prefs=readOnlyPrefs(copilot.settings,saved);
+  let savedIFly=null;try{savedIFly=JSON.parse(fs.readFileSync(iflySettingsFile(),'utf8'));}catch{}
+  iflyPrefs=readOnlyPrefs(copilot.settings,savedIFly);
   sim.setLvars([...profile.watch, ...Object.values(GSX_VARS)]);
   sim.on('identity',adoptIdentity);
   sim.on('genericState',s=>{if(identity&&identity.epoch===s.epoch&&identity.title===s.title)identity={...identity,titleAt:s.titleAt};observeAdvisory(s);if(!demo){assist.observe(s,status.profileMode);refreshAssist();}});
@@ -297,12 +327,13 @@ function wireCopilot() {
   // Reuse the existing local polling connection. Neither advisory module initiates a request to ATC.
   atcLat.on('state',st=>{assist.observeATC(st);refreshAssist();});atcLat.on('connection',v=>{if(!v){assist.observeATC(null);refreshAssist(true);}});
   setInterval(()=>refreshAssist(),1000).unref();
+  setInterval(()=>{if(status.profileMode==='ifly-readonly'&&(!sim.genericState||Date.now()-sim.genericState.t>1500))observeIFly(sim.genericState);},1000).unref();
   setInterval(()=>refreshCharts(),1000).unref();setInterval(()=>a350Actions.tick(),250).unref();sim.start();atcLat.start();
 }
 function startDemo() {
   // A350/unknown connected aircraft never use the Fenix demonstration
   // controller; the existing demo remains available offline or in Fenix.
-  if(sim.connected&&(status.profileMode.startsWith('a350')||status.profileMode==='pmdg-readonly'))return {ok:false,error:'Démonstration Fenix indisponible sur cet avion.'};
+  if(sim.connected&&(status.profileMode.startsWith('a350')||status.profileMode==='pmdg-readonly'||status.profileMode==='ifly-readonly'))return {ok:false,error:'Démonstration Fenix indisponible sur cet avion.'};
   assistImportGeneration++;assist.observe(null,'demo');refreshAssist(true);
   stopDemo();a350Actions.reset();retireCopilot();fenix.stop();
   chartsLink.invalidate('Mode démonstration : aucun plan ATC réel comparé.');refreshCharts();
@@ -401,7 +432,7 @@ function createWindow() {
     send('status', status);
     send('settings', copilotSafeSettings());
     send('speech:status', speechStatus());
-    send('a350:state',a350Report);send('a350:actions',a350Actions.snapshot());send('a350:manual',a350Manual.snapshot());
+    send('a350:state',a350Report);send('ifly:state',iflyReport);send('a350:actions',a350Actions.snapshot());send('a350:manual',a350Manual.snapshot());
     send('checklists', CHECKLISTS.map((c) => ({ id: c.id, name: c.name, count: c.items.length })));
     send('atc', { mode: copilot.atc, detected: copilot.beyondDetected, atcLat: !!copilot.atcLat });
     refreshCharts(true);refreshAssist(true);
@@ -479,7 +510,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('settings:update', (_e,s) => {
     if(!usesReadOnlyPrefs())return copilot.updateSettings(s);
     const patch=sharedSettingsPatch(s);
-    a350Prefs=patchReadOnlyPrefs(a350Prefs,patch);saveA350Prefs();
+    if(status.profileMode==='ifly-readonly'){iflyPrefs=patchReadOnlyPrefs(iflyPrefs,patch);saveIFlyPrefs();}
+    else{a350Prefs=patchReadOnlyPrefs(a350Prefs,patch);saveA350Prefs();}
     // Update preference is app-wide; all Fenix automation/audio preferences
     // are untouched when the pilot adjusts voice/sounds in A350 mode.
     if(typeof patch.testChannel==='boolean')copilot.updateSettings({testChannel:patch.testChannel});
