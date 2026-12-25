@@ -20,7 +20,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-body { background: var(--bg) url('assets/fond.webp') center 30% / cover no-repeat fixed; color: var(--navy); font: 14px/1.45 var(--body); display: flex; flex-direction: column; }
+body { background: var(--bg); color: var(--navy); font: 14px/1.45 var(--body); display: flex; flex-direction: column; }
 button { font: inherit; cursor: pointer; }
 .hidden { display: none !important; }
 
@@ -179,7 +179,7 @@ main { flex: 1; overflow: auto; }
 .gsxrow b.run { color: var(--red); }
 .gsxrow b.done { color: var(--ok); }
 
-/* Fond d'écran : les cadres restent lisibles par-dessus la photo */
+/* Fond d'application : panneaux contrastés, sans photographie. */
 main { background: linear-gradient(rgba(11, 35, 83, .28), rgba(11, 35, 83, .45)); }
 .card { background: rgba(255, 255, 255, .93); backdrop-filter: blur(6px); box-shadow: 0 6px 24px rgba(5, 15, 40, .25); border-color: rgba(255, 255, 255, .6); }
 .tabs { background: rgba(255, 255, 255, .95); }

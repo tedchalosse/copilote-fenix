@@ -1,5 +1,5 @@
 [
-  {"version":"0.6.0-test.31","date":"2026-12-25","added":["Nouvelle identité cockpit Les Ailes Tricolores assortie au Tracker et à l’ATC : panorama, bleu nuit et bordeaux, trois colonnes en vol, commandes et instruments organisés."],"fixed":["Affichage adapté à la taille de fenêtre ; accueil, briefing, checklists, réglages, Fenix, A350 et PMDG conservent leurs contrôles et limitations. Moteur, profils et voix inchangés."],"removed":[]},
+  {"version":"0.6.0-test.31","date":"2026-12-25","added":["Nouvelle identité Les Ailes Tricolores assortie au Tracker : bleu nuit et bordeaux, sans fond photographique, trois colonnes en vol, commandes et instruments organisés."],"fixed":["Affichage adapté à la taille de fenêtre ; accueil, briefing, checklists, réglages, Fenix, A350 et PMDG conservent leurs contrôles et limitations. Moteur, profils et voix inchangés."],"removed":[]},
   {
     "version": "0.6.0-test.30",
     "date": "2026-12-24",
