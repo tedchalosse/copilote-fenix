@@ -1,0 +1,106 @@
+name: Publier Copilote Test.31 validée
+on:
+  push:
+    branches: ['publish-copilote-design-0.6.0-test.31']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/publish-copilote-design-0.6.0-test.31'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: tedchalosse/copilote-fenix
+      TARGET: c3f5868c73c1d059c1ca1d45663889aafcba0bdd
+      V: 0.6.0-test.31
+      RUN: '51718545241'
+      ARTIFACT: '17821334341'
+    steps:
+      - name: Vérifier et récupérer la build Windows déjà validée
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$TARGET" '.conclusion=="success" and .head_sha==$sha and .head_branch=="preview-cockpit-design-0.6.0-test.31"' run.json
+          test "$(gh api "repos/$REPO/git/commits/$TARGET" --jq .tree.sha)" = 6d9c097c9589bacae4f0ffdd0cb343874497298f
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT" > artifact.json
+          jq -e --arg sha "$TARGET" '.name=="Copilote-cockpit-design-0.6.0-test.31" and .workflow_run.head_sha==$sha and .workflow_run.id==51718545241 and .expired==false and .size_in_bytes==84028644 and .digest=="sha256:bae55f109342e340491eeb3425545aae3e5caf3868c5103756ffe27904c0b1dd"' artifact.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT/zip" > verified.zip
+          echo "bae55f109342e340491eeb3425545aae3e5caf3868c5103756ffe27904c0b1dd  verified.zip" | sha256sum -c -
+          mkdir dist
+          unzip -q verified.zip -d dist
+          python - <<'PY'
+          import pathlib,hashlib,base64,gzip,json,re,os
+          d=pathlib.Path('dist')
+          v=os.environ['V']
+          file='Copilote-Fenix-Setup-'+v+'.exe'
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          exe=(d/file).read_bytes()
+          assert exe[:2]==b'MZ'
+          manifest=(d/'test.yml').read_text()
+          digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
+          assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s+size:\s*'+str(len(exe))+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s*- url:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert len(re.findall(re.escape(digest),manifest))>=2
+          bm=json.loads(gzip.decompress((d/(file+'.blockmap')).read_bytes()))
+          assert bm['version']=='2' and sum(bm['files'][0]['sizes'])==len(exe)
+          print('Version, binaire, manifeste et blockmap vérifiés.')
+          PY
+          sha256sum dist/*
+      - name: Publier uniquement la version Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## Copilote Test.31 — identité LAT
+          - Nouveau fond graphique inspiré des instruments de vol, bleu nuit et accent tricolore, sans photo ni indication de télémétrie fictive.
+          - Accueil commun, présentation Fenix en trois colonnes, état de l'avion, commandes et échanges réorganisés et vérifiés à 1278 × 833, 1280 × 720 et 1920 × 1080.
+          - Les profils, le moteur, les voix, les fonctions et leurs limites A350/PMDG sont inchangés.
+          - Validation Electron, Windows et installateur ; essai réel MSFS restant.
+          - Publication exclusivement sur le canal Test, autres versions inchangées.
+          NOTES
+          MAIN_BEFORE=$(gh api "repos/$REPO/branches/main" --jq .commit.sha)
+          LATEST_BEFORE=$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)
+          snapshot() {
+            gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s --arg t "v$V" 'add | map(select(.tag_name!=$t) | {id,tag_name,target_commitish,name,body,draft,prerelease,created_at,published_at,assets:(.assets | map({id,name,size,digest}) | sort_by(.id))}) | sort_by(.id)'
+          }
+          snapshot > releases-before.json
+          test "$MAIN_BEFORE" = "45655e5c51f0583cd959f15d3d66ed5db4433dd5"
+          test "$(jq length releases-before.json)" -eq 25
+          test "$(gh api "repos/$REPO/git/ref/tags/v0.6.0-test.30" --jq .object.sha)" = ff7fbbb3c10463b1f51538a25ba88af7dae54de2
+          gh api "repos/$REPO/releases/tags/v0.6.0-test.30" | jq -e '.prerelease and (.draft|not) and (.assets|length)==3 and (.assets|any(.digest=="sha256:16e85829a680379e85091c43e372f13abf5aec8c9e0c33f8d89653a2f614267e" and .size==83933741)) and (.assets|any(.digest=="sha256:f087ef962866a1a279aee73f0fdb0d000a2022e53d1d27aa88bae852a0015f3f" and .size==88091)) and (.assets|any(.digest=="sha256:bbf2015a850e8991664f38476fa92411279725059d6a9d70f99f4683ad52aa17" and .size==380))'
+          gh api --paginate "repos/$REPO/tags?per_page=100" | jq -s --arg t "v$V" 'add|map(select(.name!=$t)|{name,sha:.commit.sha})|sort_by(.name)' > tags-before.json
+          if gh api "repos/$REPO/git/ref/tags/v$V" >/dev/null 2>&1; then
+            echo "Tag déjà présent, aucune modification automatique." >&2
+            exit 1
+          fi
+          if gh release view "v$V" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release déjà présente, aucune modification automatique." >&2
+            exit 1
+          fi
+          echo "Création autorisée de la nouvelle préversion uniquement ; aucune autre publication modifiée."
+          gh release create "v$V" --repo "$REPO" --draft --prerelease --latest=false --target "$TARGET" --title "Copilote $V (test)" --notes-file notes.md "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/test.yml
+          mkdir uploaded
+          gh release download "v$V" --repo "$REPO" --dir uploaded --pattern "*"
+          for file in dist/*; do cmp "$file" "uploaded/${file##*/}"; done
+          test "$(find uploaded -maxdepth 1 -type f | wc -l)" -eq 3
+          gh release edit "v$V" --repo "$REPO" --draft=false --prerelease --latest=false
+          gh api "repos/$REPO/git/ref/tags/v$V" | jq -e --arg sha "$TARGET" '.object.type=="commit" and .object.sha==$sha'
+          gh api "repos/$REPO/releases/tags/v$V" | jq -e --arg sha "$TARGET" '.prerelease==true and .draft==false and .target_commitish==$sha and (.assets|length)==3'
+          test "$(gh api "repos/$REPO/branches/main" --jq .commit.sha)" = "$MAIN_BEFORE"
+          test "$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)" = "$LATEST_BEFORE"
+          snapshot > releases-after.json
+          cmp releases-before.json releases-after.json
+          gh api --paginate "repos/$REPO/tags?per_page=100" | jq -s --arg t "v$V" 'add|map(select(.name!=$t)|{name,sha:.commit.sha})|sort_by(.name)' > tags-after.json
+          cmp tags-before.json tags-after.json
+          mkdir public-download
+          for file in dist/*; do curl --fail --location --retry 3 --silent --show-error "https://github.com/$REPO/releases/download/v$V/${file##*/}" -o "public-download/${file##*/}"; done
+          for file in dist/*; do cmp "$file" "public-download/${file##*/}"; done
+          test "$(find public-download -maxdepth 1 -type f | wc -l)" -eq 3
+          sha256sum public-download/*
+          echo "Release Test publiée, fichiers téléversés et téléchargés identiques, tag et main vérifiés."
