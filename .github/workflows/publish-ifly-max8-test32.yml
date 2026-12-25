@@ -1,0 +1,111 @@
+name: Publier Copilote Test.32 validée
+on:
+  push:
+    branches: ['publish-ifly-max8-readonly-0.6.0-test.32']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/copilote-fenix' && github.ref == 'refs/heads/publish-ifly-max8-readonly-0.6.0-test.32'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: tedchalosse/copilote-fenix
+      TARGET: c3c8dffa6f5a92cf6e1b75e7a0512eb87b081bb9
+      V: 0.6.0-test.32
+      RUN: '51797689875'
+      ARTIFACT: '17852799058'
+    steps:
+      - name: Vérifier et récupérer la build Windows déjà validée
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$TARGET" '.conclusion=="success" and .head_sha==$sha and .head_branch=="preview-ifly-max8-readonly-0.6.0-test.32"' run.json
+          test "$(gh api "repos/$REPO/git/commits/$TARGET" --jq .tree.sha)" = 0152c2ac265a14eecbe5933aee02f6c86ed40854
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT" > artifact.json
+          jq -e --arg sha "$TARGET" '.name=="Copilote-iFly-0.6.0-test.32" and .workflow_run.head_sha==$sha and .workflow_run.id==51797689875 and .expired==false and .size_in_bytes==84034776 and .digest=="sha256:3aa5decd28ddac61e679b64538715563e1f2b2583984d3bac72c5080f0704d30"' artifact.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT/zip" > verified.zip
+          echo "3aa5decd28ddac61e679b64538715563e1f2b2583984d3bac72c5080f0704d30  verified.zip" | sha256sum -c -
+          mkdir dist
+          unzip -q verified.zip -d dist
+          python - <<'PY'
+          import pathlib,hashlib,base64,gzip,json,re,os
+          d=pathlib.Path('dist')
+          v=os.environ['V']
+          file='Copilote-Fenix-Setup-'+v+'.exe'
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          exe=(d/file).read_bytes()
+          assert exe[:2]==b'MZ'
+          manifest=(d/'test.yml').read_text()
+          digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
+          assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s+size:\s*'+str(len(exe))+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s*- url:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert len(re.findall(re.escape(digest),manifest))>=2
+          bm=json.loads(gzip.decompress((d/(file+'.blockmap')).read_bytes()))
+          assert bm['version']=='2' and sum(bm['files'][0]['sizes'])==len(exe)
+          print('Version, binaire, manifeste et blockmap vérifiés.')
+          PY
+          cat <<'HASHES' | sha256sum -c -
+          74aa00c6f2cb837ea4e9d5ac3ee59c0604b15d75cefc7147a3c15e0b1d1829c1  dist/Copilote-Fenix-Setup-0.6.0-test.32.exe
+          ca2adf4b901bffdf60c9defa4328282be10b04af9cdb1102857e635d734718ad  dist/Copilote-Fenix-Setup-0.6.0-test.32.exe.blockmap
+          fd5e22a05d6d26a6c5feed6829e79999389a9083562698c21e88b055e389c3a8  dist/test.yml
+          HASHES
+          sha256sum dist/*
+      - name: Publier uniquement la version Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## Copilote Test.32 — profil iFly 737 MAX 8
+          - Profil dédié au iFly MAX 8, distinct des profils Fenix, A350 et PMDG.
+          - Lecture seule des indications standard et des six LVAR documentées du SDK iFly v1.5 : V1/VR/V2, volets de départ/arrivée et VREF. Valeurs non confirmées laissées inconnues.
+          - Phases et vérifications manuelles ; annonces consultatives issues des observations, aucune commande de vol, aucune lecture CDU/FMC.
+          - Design Test.31, profils précédents conservés ; 167 tests Windows, Electron, NSIS et manifeste validés. Essai réel du iFly SP1 dans MSFS 2024 restant.
+          - Publication exclusivement sur le canal Test, autres versions inchangées.
+          NOTES
+          MAIN_BEFORE=$(gh api "repos/$REPO/branches/main" --jq .commit.sha)
+          LATEST_BEFORE=$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)
+          snapshot() {
+            gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s --arg t "v$V" 'add | map(select(.tag_name!=$t) | {id,tag_name,target_commitish,name,body,draft,prerelease,created_at,published_at,assets:(.assets | map({id,name,size,digest}) | sort_by(.id))}) | sort_by(.id)'
+          }
+          snapshot > releases-before.json
+          test "$MAIN_BEFORE" = "45655e5c51f0583cd959f15d3d66ed5db4433dd5"
+          test "$(jq length releases-before.json)" -eq 26
+          test "$(gh api "repos/$REPO/git/ref/tags/v0.6.0-test.31" --jq .object.sha)" = c3f5868c73c1d059c1ca1d45663889aafcba0bdd
+          gh api "repos/$REPO/releases/tags/v0.6.0-test.31" | jq -e '.prerelease and (.draft|not) and (.assets|length)==3 and (.assets|any(.digest=="sha256:5d1def5dbcf9b9fd041eb5f76ac3fec2b5d9ac09b515bdc065e1f92467d5c918" and .size==83938217)) and (.assets|any(.digest=="sha256:26f4e171675d00ec1cf37d4972a5ad9a8a39bf41d30fd5a0177efb77c916e655" and .size==87780)) and (.assets|any(.digest=="sha256:b71835821be824fcf0af9f6dc170d1783263d3bda1651fe907d270c27e46f016" and .size==380))'
+          gh api --paginate "repos/$REPO/tags?per_page=100" | jq -s --arg t "v$V" 'add|map(select(.name!=$t)|{name,sha:.commit.sha})|sort_by(.name)' > tags-before.json
+          if gh api "repos/$REPO/git/ref/tags/v$V" >/dev/null 2>&1; then
+            echo "Tag déjà présent, aucune modification automatique." >&2
+            exit 1
+          fi
+          if gh release view "v$V" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release déjà présente, aucune modification automatique." >&2
+            exit 1
+          fi
+          echo "Création autorisée de la nouvelle préversion uniquement ; aucune autre publication modifiée."
+          gh release create "v$V" --repo "$REPO" --draft --prerelease --latest=false --target "$TARGET" --title "Copilote $V (test)" --notes-file notes.md "dist/Copilote-Fenix-Setup-$V.exe" "dist/Copilote-Fenix-Setup-$V.exe.blockmap" dist/test.yml
+          mkdir uploaded
+          gh release download "v$V" --repo "$REPO" --dir uploaded --pattern "*"
+          for file in dist/*; do cmp "$file" "uploaded/${file##*/}"; done
+          test "$(find uploaded -maxdepth 1 -type f | wc -l)" -eq 3
+          gh release edit "v$V" --repo "$REPO" --draft=false --prerelease --latest=false
+          gh api "repos/$REPO/git/ref/tags/v$V" | jq -e --arg sha "$TARGET" '.object.type=="commit" and .object.sha==$sha'
+          gh api "repos/$REPO/releases/tags/v$V" | jq -e --arg sha "$TARGET" '.prerelease==true and .draft==false and .target_commitish==$sha and (.assets|length)==3'
+          test "$(gh api "repos/$REPO/branches/main" --jq .commit.sha)" = "$MAIN_BEFORE"
+          test "$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)" = "$LATEST_BEFORE"
+          snapshot > releases-after.json
+          cmp releases-before.json releases-after.json
+          gh api --paginate "repos/$REPO/tags?per_page=100" | jq -s --arg t "v$V" 'add|map(select(.name!=$t)|{name,sha:.commit.sha})|sort_by(.name)' > tags-after.json
+          cmp tags-before.json tags-after.json
+          mkdir public-download
+          for file in dist/*; do curl --fail --location --retry 3 --silent --show-error "https://github.com/$REPO/releases/download/v$V/${file##*/}" -o "public-download/${file##*/}"; done
+          for file in dist/*; do cmp "$file" "public-download/${file##*/}"; done
+          test "$(find public-download -maxdepth 1 -type f | wc -l)" -eq 3
+          sha256sum public-download/*
+          echo "Release Test publiée, fichiers téléversés et téléchargés identiques, tag et main vérifiés."
