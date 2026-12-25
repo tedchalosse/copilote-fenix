@@ -7,8 +7,8 @@
  --warn:#ffd99a; --warn-bg:#493720; --blue:#2f81c9;
 }
 html {color-scheme:dark}
-body {font:14px/1.45 var(--body);color:var(--navy);background:#09182b url('assets/fond.webp') center 38% / cover no-repeat fixed;}
-.top {padding:13px 18px;gap:14px;background:linear-gradient(100deg,rgba(5,20,36,.94),rgba(7,22,38,.68) 63%,rgba(7,22,38,.94)),url('assets/fond.webp') center 30% / cover no-repeat;border-bottom:1px solid #526b87;min-height:78px;}
+body {font:14px/1.45 var(--body);color:var(--navy);background:#09182b url('assets/fond.webp') center 58% / cover no-repeat fixed;}
+.top {padding:13px 18px;gap:14px;background:linear-gradient(100deg,rgba(5,20,36,.88),rgba(7,22,38,.59) 63%,rgba(7,22,38,.87)),url('assets/fond.webp') center 67% / cover no-repeat;border-bottom:1px solid #526b87;min-height:82px;}
 .lat-cop-brand {gap:12px;min-width:0;flex-shrink:0}
 .lat-cop-logo {width:118px;height:auto;flex:none;filter:drop-shadow(0 2px 6px #000b)}
 .brand-copy {min-width:0}
@@ -23,7 +23,7 @@ body {font:14px/1.45 var(--body);color:var(--navy);background:#09182b url('asset
 .tab {font-size:13px;color:#aec4d9;padding:12px 16px}
 .tab:hover {background:#18344e;color:#fff}
 .tab.active {color:#fff;background:#142e48;border-bottom-color:#b51e3d}
-main {background:linear-gradient(120deg,rgba(6,20,36,.77),rgba(6,18,31,.89));}
+main {background:linear-gradient(120deg,rgba(6,20,36,.60),rgba(6,18,31,.83));}
 .page {padding:14px 16px 24px;max-width:1800px}
 .card {position:relative;background:rgba(9,31,50,.96);color:#e5f1fc;border:1px solid #42627e;border-radius:8px;box-shadow:0 4px 14px #06112470;backdrop-filter:none;padding:14px}
 .card > .cardhead {padding:10px 12px;margin:-14px -14px 12px;background:#122e49;border-radius:7px 7px 0 0;border-bottom:1px solid #40617d;min-height:40px}
@@ -171,3 +171,15 @@ body.profile-neutral #page-vol .feedcard:has(#feed:empty) {display:none}
  .aircraft-welcome {padding:14px}
  .flightdata {font-size:11px}
 }
+
+/* Cockpit, not control tower: show the complete cockpit subject, not a crop of the windows. */
+.aircraft-welcome {background:#0b2238ed;min-height:0;padding:16px;}
+.welcome-hero {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.14fr);gap:20px;align-items:center}
+.welcome-hero-copy {padding:10px 4px 10px 8px;min-width:0}
+.welcome-hero-copy .cardhead {margin:0 0 16px;flex-wrap:wrap}
+.welcome-hero-copy .hint {color:#dcf0ff;font-size:14px;line-height:1.55}
+.welcome-hero-photo {margin:0;position:relative;overflow:hidden;border:1px solid #587b99;border-radius:8px;aspect-ratio:16/9;background:#071827}
+.welcome-hero-photo img {display:block;width:100%;height:100%;object-fit:contain}
+.welcome-hero-photo figcaption {position:absolute;bottom:0;right:0;color:#e8f4ff;background:#0b2035dc;padding:5px 9px;border-radius:6px 0 0 0;font-size:11px}
+#page-vol>.cols>aside.col.side .charts-link {order:4}
+@media(max-width:820px) {.welcome-hero {grid-template-columns:minmax(0,1fr);gap:10px}.welcome-hero-copy {padding:4px}.welcome-hero-photo {max-height:300px;aspect-ratio:16/9;width:100%}}

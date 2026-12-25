@@ -59,7 +59,7 @@ app.whenReady().then(async()=>{
   assert.equal(await run("document.querySelector('.mcducard').getBoundingClientRect().width"),0);
   assert.equal(await run("document.querySelector('#page-vol aside').getBoundingClientRect().width"),0);
   assert.doesNotMatch(await run("document.getElementById('feed').innerText"),/Lance MSFS 2024 avec le Fenix/);
-  await shot('copilote-accueil-1278',1278,833);win.setContentSize(1100,800);await wait();
+  await shot('copilote-accueil-1278',1278,833);assert(await run("document.querySelector('.welcome-hero-photo img').naturalWidth>1000&&document.querySelector('.welcome-hero-photo').getBoundingClientRect().width>400"));win.setContentSize(1100,800);await wait();
   await run("document.querySelector('[data-tab=checklists]').click()");
   assert(await run("document.getElementById('neutralChecklist').getBoundingClientRect().width")>0);
   assert.equal(await run("document.getElementById('clList').getBoundingClientRect().width"),0);
@@ -275,7 +275,7 @@ app.whenReady().then(async()=>{
   for(const event of [{kind:'info',en:'Descent briefing complete',fr:'Briefing de descente terminé.'},{kind:'callout',en:'Passing flight level 140',fr:'Passage du niveau 140.'},{kind:'checklist',en:'Seat belts on',fr:'Consigne ceintures allumée.'},{kind:'question',en:'Set QNH?',fr:'Régler le QNH ?'}])win.webContents.send('bubble',{...event,t:Date.now()});
   win.webContents.send('pending',{en:'Set QNH?',fr:'Régler le QNH ?',mustAnswer:true,auto:false});
   await wait();assert.match(await run("document.getElementById('profileBrand').textContent"),/Démonstration/);
-  await shot('copilote-demo-1278',1278,833,true);
+  await shot('copilote-demo-1278',1278,833,true);assert(await run("document.querySelector('.cmdgroup').getBoundingClientRect().top<document.querySelector('.charts-link').getBoundingClientRect().top"));
   await shot('copilote-demo-1280',1280,720,true);
   await shot('copilote-demo-1920',1920,1080,true);
   assert.equal(await run("document.querySelectorAll('[data-cmd]').length"),27);
